@@ -28,6 +28,8 @@ for p in sys.argv[1:]: b = open(p, "rb").read(); open(p, "wb").write(b[:44] + by
 # Pictures of our own windows alone, which works although the stage lies over them.
 windows() { for id in $(/tmp/venogram-stage/pointer windows "$pid"); do screencapture -x -o -l"$id" "$1"; done; }
 get() { tr ' ' '\n' < "$run/log" | sed -n "s/^$1=//p" | head -1; }
+# Missed intervals, without the first one after opening: the display link is only starting then.
+missed() { sed -n "s/^missed_at//p" "$run/log" | tr " " "\n" | grep -v -c -e "^0.0\$" -e "^$" || true; }
 is() { awk "BEGIN { exit !($1) }" && echo ok || echo no; }
 shot() { screencapture -x -R"$2" "$shots/$1.png"; }
 same() { python3 "$root/scripts/compare.py" "$1" "$2"; }
@@ -42,7 +44,7 @@ crowded() { [ "$(sort -n "$run/gpu" | tail -1)" -ge 80 ]; }
 for check in "$@"; do for try in 1 2 3; do quiet; settle old; : > "$run/gpu"; before=$bad; case $check in
 orbit)
     stage 13; start --orbit --seconds 9.4; finish orbit; grants orbit
-    say "orbit no missed interval" "$(is "$(get missed) == 0 && $(get intervals) > 500")" "($(get missed) of $(get intervals), longest $(get gap_ms_max) ms)"
+    say "orbit no missed interval" "$(is "$(missed) == 0 && $(get intervals) > 500")" "($(missed) of $(get intervals), longest $(get gap_ms_max) ms)"
     say "orbit frame time" "$(is "$(get frame_ms_p99) < 4")" "(p50 $(get frame_ms_p50), p99 $(get frame_ms_p99) ms)"
     # The lookup starts after the frame is on its way, so it only has to end before the next one.
     say "orbit window lookup" "$(is "$(get lookup_ms_p99) < 12")" "(p50 $(get lookup_ms_p50), p99 $(get lookup_ms_p99) ms)"
@@ -50,7 +52,7 @@ orbit)
 full)
     # The glass is up while another app goes full screen, which moves the display to a new Space.
     start --orbit --seconds 9; sleep 0.5; open -n /tmp/venogram-stage/Full.app --args 5; sleep 3.6; shot full 300,240,1200,800; finish full; grants full
-    say "full crossing misses" "$(is "$(get missed) <= 2 && $(get intervals) > 480")" "($(get missed) of $(get intervals), longest $(get gap_ms_max) ms, see $shots/full.png)"
+    say "full crossing misses" "$(is "$(missed) <= 2 && $(get intervals) > 480")" "($(missed) of $(get intervals), longest $(get gap_ms_max) ms, see $shots/full.png)"
     i=0; while pgrep -x Full >/dev/null && [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done ;;
 reduced)
     # Nothing grows or swings: things only fade.
@@ -125,7 +127,7 @@ split)
     # Half of the glass is on one panel and half on the other. Then the same without a seam.
     stage 12; start --at 960 540 --seconds 3 --split; sleep 1.4; shot split 660,240,600,600; finish split
     say "split two panels" "$(grep -q '960.0x1080.0.*960.0x1080.0' "$run/log" && echo ok || echo no)" "(see $shots/split.png)"
-    start --orbit --seconds 5 --split; finish split; say "split crossing misses" "$(is "$(get missed) <= 1")" "($(get missed) of $(get intervals))" ;;
+    start --orbit --seconds 5 --split; finish split; say "split crossing misses" "$(is "$(missed) <= 1")" "($(missed) of $(get intervals))" ;;
 hold)
     # One hold opens it. A tap and a hold with typing do not. Afterwards the desktop is the same, pixel for pixel.
     stage 12; shot before 100,480,860,500; start --seconds 6; sleep 0.6
