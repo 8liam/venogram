@@ -26,7 +26,7 @@ const FIRST_MOVE: f64 = 4.0
 pub fn Hand.new() -> Hand { Hand { still: true, pressed: .None, scroll: 0.0, turned: 0.0, watch: .None } }
 
 /// Holds the glass and its data still. There must be something to hold.
-fn Glass.freeze(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
+fn Glass.freeze(mut g: Glass, w: Wires) needs { Keys, Os, Point, Post, Rt, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
     let .Open { since, .. } = g.state else { return }
     if !g.anatomy.has_data() { return }
     g.stats.freezes += 1
@@ -64,7 +64,7 @@ fn Glass.hover(mut g: Glass) needs { Kit, Post, Win } {
 }
 
 /// Handles an event for the panels. False when it belongs to another window.
-pub fn Glass.take_event(mut g: Glass, e: Obj, w: Wires) -> bool needs { Audio, Base, Ct, Keys, Kit, Mouse, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
+pub fn Glass.take_event(mut g: Glass, e: Obj, w: Wires) -> bool needs { Audio, Keys, Kit, Mouse, Os, Point, Post, Rt, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
     let kind = Kit.event_type(e)
     if kind != LEFT_DOWN && kind != LEFT_UP && kind != RIGHT_DOWN && kind != SCROLL { return false }
     if !g.overlay.owns(Mouse.window(e)) { return false }

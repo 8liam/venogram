@@ -16,13 +16,16 @@ namespace venogram
     Clip, Icon,
 }
 
-pub struct Options { pub mode: Mode, pub log: str, pub out: str, pub seconds: f64, pub at: Pt, pub pid: i32, pub fallback: bool, pub split: bool, pub quiet: bool }
+pub struct Options { pub mode: Mode, pub log: str, pub out: str, pub seconds: f64, pub at: Pt, pub pid: i32, pub fallback: bool, pub split: bool, pub quiet: bool, pub folder: str, pub presses: Vec<i64> }
 
 fn value(args: Vec<str>, flag: str, offset: u64) -> Option<str> {
     for i in 0..args.len() { if args[i] == flag && i + offset < args.len() { return .Some(args[i + offset].clone()) } }
     .None
 }
 fn number(args: Vec<str>, flag: str, offset: u64) -> f64 { std.num.parse_f64(value(args, flag, offset) ?? "0") ?? 0.0 }
+
+/// Tags of menu entries, `10,20,50`.
+fn tags(list: str) -> Vec<i64> { let v: Vec<i64> = []; for t in list.split(",") { let n = std.num.parse_i64(t) ?? 0; if n != 0 { v.push(n) } }; v }
 
 pub fn Options.read(args: Vec<str>) -> Options {
     let out = value(args, "--dump", 1) ?? (value(args, "--clip", 1) ?? (value(args, "--icon", 1) ?? ""))
@@ -31,5 +34,6 @@ pub fn Options.read(args: Vec<str>) -> Options {
         mode, out, log: value(args, "--log", 1) ?? "", seconds: number(args, "--seconds", 1)
         at: Pt { x: number(args, "--at", 1), y: number(args, "--at", 2) }, pid: number(args, "--pid", 1).to_i32()
         fallback: args.contains("--fallback"), split: args.contains("--split"), quiet: args.contains("--quiet")
+        folder: value(args, "--folder", 1) ?? "", presses: tags(value(args, "--pick", 1) ?? "")
     }
 }

@@ -1,0 +1,100 @@
+/// The item in the menu bar and its menu. See DESIGN.md, Menu bar.
+namespace venogram
+
+pub extern service Bar {
+    @objc_class("NSStatusBar") fn c_bar() -> Obj
+    @objc_class("NSMenu") fn c_menu() -> Obj
+    @objc_class("NSMenuItem") fn c_item() -> Obj
+    @objc_class("NSImage") fn c_image() -> Obj
+    @objc("systemStatusBar") fn system(c: Obj) -> Obj
+    @objc("statusItemWithLength:") fn status_item(b: Obj, length: f64) -> Obj
+    @objc("button") fn button(i: Obj) -> Obj
+    @objc("window") fn window(b: Obj) -> Option<Obj>
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(c: Obj, name: Obj, says: Obj) -> Option<Obj>
+    @objc("setTemplate:") fn as_template(i: Obj, on: bool)
+    @objc("setImage:") fn set_image(b: Obj, i: Obj)
+    @objc("setMenu:") fn set_menu(i: Obj, m: Obj)
+    @objc("setAutoenablesItems:") fn enable_by_itself(m: Obj, on: bool)
+    @objc("separatorItem") fn separator(c: Obj) -> Obj
+    @objc("initWithTitle:action:keyEquivalent:") fn init_item(i: Obj, title: Obj, action: Sel, key: Obj) -> Obj
+    @objc("setTarget:") fn set_target(i: Obj, t: Obj)
+    @objc("setTag:") fn set_tag(i: Obj, t: i64)
+    @objc("setTitle:") fn set_title(i: Obj, t: Obj)
+    @objc("setEnabled:") fn enable(i: Obj, on: bool)
+    @objc("isEnabled") fn is_enabled(i: Obj) -> bool
+    @objc("setState:") fn tick(i: Obj, on: i64)
+    @objc("setSubmenu:") fn set_submenu(i: Obj, m: Obj)
+    @objc("addItem:") fn add(m: Obj, i: Obj)
+    @objc("itemArray") fn items(m: Obj) -> Obj
+    @objc("indexOfItemWithTag:") fn find(m: Obj, tag: i64) -> i64
+    @objc("performActionForItemAtIndex:") fn perform(m: Obj, i: i64)
+}
+
+/// What an entry does.
+@derive(Copy, Eq) pub enum Pick { Hold(HoldKey), Sound, Save, About, Quit }
+/// Tags of the entries. Those of the hold keys follow each other.
+const TAG_HOLD: i64 = 10
+const TAG_SOUND: i64 = 20
+const TAG_SAVE: i64 = 30
+const TAG_ABOUT: i64 = 40
+const TAG_QUIT: i64 = 50
+/// The entry with this tag, or nothing for one that only says something.
+pub fn pick_of(tag: i64) -> Option<Pick> {
+    for i in 0..HOLD_KEYS.len() { if tag == TAG_HOLD + i.to_i64() { return .Some(.Hold(HOLD_KEYS[i])) } }
+    match tag { TAG_SOUND => .Some(.Sound), TAG_SAVE => .Some(.Save), TAG_ABOUT => .Some(.About), TAG_QUIT => .Some(.Quit), _ => .None }
+}
+
+const SYMBOL: str = "waveform.path.ecg"
+/// `NSVariableStatusItemLength`.
+const AS_WIDE_AS_NEEDED: f64 = -1.0
+
+/// How a sentence calls the key.
+pub fn HoldKey.phrase(k: HoldKey) -> str { match k { .RightOption => "right Option", .RightCommand => "right Command", .ControlOption => "Control and Option" } }
+
+/// All of it is kept until the app quits.
+pub struct Menu { item: Obj, menu: Obj, keys: Obj, hint: Obj, sound: Obj, save: Obj }
+
+fn entry(target: Obj, title: str, tag: i64) -> Obj needs { Bar, Base, Rt } {
+    let i = Bar.init_item(Base.alloc(Bar.c_item()), ns(title), Rt.sel(c"pick:"), ns(""))
+    Bar.set_target(i, target)
+    Bar.set_tag(i, tag)
+    i
+}
+fn empty_menu() -> Obj needs { Bar, Base } { let m = Base.new(Bar.c_menu()); Bar.enable_by_itself(m, false); m }
+
+pub fn Menu.new(target: Obj, s: Settings) -> Menu needs { Bar, Base, Rt } {
+    let item = Bar.status_item(Bar.system(Bar.c_bar()), AS_WIDE_AS_NEEDED)
+    let _ = Rt.retain(item)
+    if Bar.symbol(Bar.c_image(), ns(SYMBOL), ns("Venogram")) is .Some(i) { Bar.as_template(i, true); Bar.set_image(Bar.button(item), i) }
+    let (menu, keys) = (empty_menu(), empty_menu())
+    for i in 0..HOLD_KEYS.len() { Bar.add(keys, entry(target, HOLD_KEYS[i].name(), TAG_HOLD + i.to_i64())) }
+    let m = Menu { item, menu, keys, hint: entry(target, "", 0), sound: entry(target, "Sound", TAG_SOUND), save: entry(target, "Save last look as a clip...", TAG_SAVE) }
+    let choose = entry(target, "Hold key", 0)
+    Bar.set_submenu(choose, keys)
+    Bar.enable(m.hint, false)
+    for i in [m.hint, Bar.separator(Bar.c_item()), choose, m.sound, m.save, Bar.separator(Bar.c_item()), entry(target, "What Venogram can see...", TAG_ABOUT), Bar.separator(Bar.c_item()), entry(target, "Quit Venogram", TAG_QUIT)] { Bar.add(menu, i) }
+    m.show(s, false)
+    Bar.set_menu(item, menu)
+    m
+}
+
+/// Makes the menu say what is set. `look` tells whether there is one to save.
+pub fn Menu.show(m: Menu, s: Settings, look: bool) needs { Bar, Base } {
+    Bar.set_title(m.hint, ns("Hold ${s.key.phrase()} over a window"))
+    for i in 0..HOLD_KEYS.len() { Bar.tick(Base.item(Bar.items(m.keys), i), if HOLD_KEYS[i] == s.key { 1 } else { 0 }) }
+    Bar.tick(m.sound, if s.sound { 1 } else { 0 })
+    m.offer_save(look)
+}
+pub fn Menu.offer_save(m: Menu, on: bool) needs { Bar } { Bar.enable(m.save, on) }
+
+/// The middle of the item in the menu bar, in screen points.
+pub fn Menu.place(m: Menu) -> Option<Pt> needs { Bar, Win } { match Bar.window(Bar.button(m.item)) { .Some(w) => .Some(Win.frame(w).middle()), .None => .None } }
+
+/// Picks an entry as a click would, for checks. False when it is greyed.
+pub fn Menu.press(m: Menu, tag: i64) -> bool needs { Bar } {
+    for menu in [m.menu, m.keys] {
+        let i = Bar.find(menu, tag)
+        if i >= 0 && (tag != TAG_SAVE || Bar.is_enabled(m.save)) { Bar.perform(menu, i); return true }
+    }
+    false
+}

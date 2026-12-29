@@ -106,7 +106,7 @@ pub fn Cursor.new() -> Cursor needs { Base, Point, Rt, std.Unsafe } {
     let c = Point.call_connection(connection)
     Cursor { hidden: false, allowed: Point.call_set_property(set, c, c, ns("SetsCursorInBackground"), yes()) == 0 }
 }
-pub fn Cursor.hide(mut c: Cursor, on: bool) needs { Base, Ct, Mtl, Point, Rt, Win } {
+pub fn Cursor.hide(mut c: Cursor, on: bool) needs { Point } {
     if c.hidden == on || !c.allowed { return }
     c.hidden = on
     let _ = if on { Point.hide(Point.display()) } else { Point.show(Point.display()) }

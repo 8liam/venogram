@@ -157,8 +157,12 @@ pub fn Overlay.describe(o: Overlay) -> str {
     for p in o.panes { s.push(" ${p.frame.w}x${p.frame.h}@${p.scale}/${p.hz}") }
     s
 }
-/// The middle of the display that holds `p`.
-pub fn Overlay.middle(o: Overlay, p: Pt) -> Pt { if o.panes.is_empty() { p } else { o.panes[o.pane_at(p)].frame.middle() } }
+/// The place nearest to `p` with at least `room` to every edge of its display.
+pub fn Overlay.keep_inside(o: Overlay, p: Pt, room: f64) -> Pt {
+    if o.panes.is_empty() { return p }
+    let f = o.panes[o.pane_at(p)].frame
+    Pt { x: std.num.clamp(p.x, f.x + room, f.x + f.w - room), y: std.num.clamp(p.y, f.y + room, f.y + f.h - room) }
+}
 /// Everything the panels cover on the first display, whole even with `--split`.
 pub fn Overlay.first_display(o: Overlay) -> Rect {
     if o.panes.is_empty() { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }

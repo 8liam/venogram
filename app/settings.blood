@@ -1,0 +1,34 @@
+/// What the person has chosen. macOS keeps it in the app's own settings domain, dev.venogram.app.
+namespace venogram
+
+pub extern service Prefs {
+    @objc_class("NSUserDefaults") fn c_defaults() -> Obj
+    @objc("standardUserDefaults") fn standard(c: Obj) -> Obj
+    @objc("stringForKey:") fn text(d: Obj, key: Obj) -> Option<Obj>
+    @objc("setObject:forKey:") fn set(d: Obj, value: Obj, key: Obj)
+}
+
+const HOLD: str = "holdKey"
+const SOUND: str = "sound"
+const WELCOMED: str = "welcomed"
+
+/// `welcomed` once the glass has opened by itself after the first launch.
+pub struct Settings { pub key: HoldKey, pub sound: bool, pub welcomed: bool }
+
+/// The name under which a key is kept. It never changes, unlike the words in the menu.
+fn HoldKey.id(k: HoldKey) -> str { match k { .RightOption => "right-option", .RightCommand => "right-command", .ControlOption => "control-option" } }
+
+fn stored(key: str) -> Option<str> needs { Base, Prefs } { match Prefs.text(Prefs.standard(Prefs.c_defaults()), ns(key)) { .Some(v) => .Some(text_of(.Some(v))), .None => .None } }
+fn store(key: str, value: Obj) needs { Base, Prefs } { Prefs.set(Prefs.standard(Prefs.c_defaults()), value, ns(key)) }
+
+/// Anything missing or unknown is as at the first launch.
+pub fn Settings.read() -> Settings needs { Base, Prefs } {
+    let key = HoldKey.RightOption
+    if stored(HOLD) is .Some(id) { for k in HOLD_KEYS { if k.id() == id { key = k } } }
+    Settings { key, sound: (stored(SOUND) ?? "1") == "1", welcomed: (stored(WELCOMED) ?? "0") == "1" }
+}
+pub fn Settings.write(s: Settings) needs { Base, Prefs } {
+    store(HOLD, ns(s.key.id()))
+    store(SOUND, Base.boolean(Base.c_number(), s.sound))
+    store(WELCOMED, Base.boolean(Base.c_number(), s.welcomed))
+}

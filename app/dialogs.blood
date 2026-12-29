@@ -1,0 +1,82 @@
+/// The few windows of the app: what it can see, where to save a clip, and that saving failed.
+namespace venogram
+
+pub extern service Panel {
+    @objc_class("NSAlert") fn c_alert() -> Obj
+    @objc_class("NSSavePanel") fn c_save() -> Obj
+    @objc_class("UTType") fn c_type() -> Obj
+    @objc("setMessageText:") fn set_title(a: Obj, s: Obj)
+    @objc("setInformativeText:") fn set_text(a: Obj, s: Obj)
+    @objc("savePanel") fn save(c: Obj) -> Obj
+    @objc("setMessage:") fn set_message(p: Obj, s: Obj)
+    @objc("setNameFieldStringValue:") fn set_name(p: Obj, s: Obj)
+    @objc("typeWithIdentifier:") fn file_type(c: Obj, id: Obj) -> Option<Obj>
+    @objc("setAllowedContentTypes:") fn set_types(p: Obj, types: Obj)
+    @objc("setDirectoryURL:") fn set_folder(p: Obj, url: Obj)
+    @objc("runModal") fn run(o: Obj) -> i64
+    @objc("URL") fn url(p: Obj) -> Option<Obj>
+    @objc("path") fn path(url: Obj) -> Obj
+    @objc("activateIgnoringOtherApps:") fn come_forward(app: Obj, on: bool)
+    @objc("frontmostApplication") fn front(w: Obj) -> Option<Obj>
+    @objc("activateWithOptions:") fn bring_back(a: Obj, options: u64) -> bool
+    @objc("activateFileViewerSelectingURLs:") fn reveal(w: Obj, urls: Obj)
+    @objc("performSelector:withObject:afterDelay:inModes:") fn later(o: Obj, s: Sel, with: Option<Obj>, delay: f64, modes: Obj)
+}
+
+/// `NSModalResponseOK`, and `NSModalResponseStop`, which only a check causes.
+const OK: i64 = 1
+const STOPPED: i64 = -1000
+/// How long a check leaves a window open before it answers by itself.
+const CHECK_PAUSE: f64 = 2.0
+
+const LIMITS_TITLE: str = "What Venogram can see"
+fn limits(made: str) -> str {
+    "Venogram shows processes, open files and connections that macOS shares about your own apps. It looks about twice a second, so files and connections that come and go quickly can be missed. It shows where an app connects, never what it sends. Networks are named from a table made on $made. Nothing leaves this Mac."
+}
+const SAVE_MESSAGE: str = "The clip shows names of processes, files and addresses. It does not show your windows."
+const SAVE_NAME: str = "Venogram clip"
+
+/// The day in the first line of the table of networks, `# made 2026-12-30`.
+pub fn day_made(table: str) -> str {
+    for line in table.split("\n") { return line.replace("# made ", "") }
+    ""
+}
+
+/// Runs a window until it is answered, then gives the focus back to the app that had it. While checking, it is over
+/// after a pause.
+fn ask(window: Obj, checking: bool) -> i64 needs { Base, Desk, Panel, Post, Rt } {
+    let app = Post.shared_app(Post.c_app())
+    let before = Panel.front(Desk.workspace(Desk.c_workspace()))
+    Panel.come_forward(app, true)
+    if checking { Panel.later(app, Rt.sel(c"stopModal"), .None, CHECK_PAUSE, Base.array(Base.c_array(), [ns("NSModalPanelRunLoopMode")], 1)) }
+    let r = Panel.run(window)
+    if before is .Some(a) { let _ = Panel.bring_back(a, 0) }
+    r
+}
+
+fn tell(title: str, text: str, checking: bool) needs { Base, Desk, Panel, Post, Rt } {
+    let a = Base.new(Panel.c_alert())
+    Panel.set_title(a, ns(title))
+    Panel.set_text(a, ns(text))
+    let _ = ask(a, checking)
+    Rt.release(a)
+}
+/// Says what the app can and cannot see. `made` is the day of the table of networks.
+pub fn show_limits(made: str, checking: bool) needs { Base, Desk, Panel, Post, Rt } { tell(LIMITS_TITLE, limits(made), checking) }
+pub fn show_failure(checking: bool) needs { Base, Desk, Panel, Post, Rt } { tell("The clip could not be saved", "Check that there is room in the folder and that you may write to it.", checking) }
+
+/// Asks where to save a clip. A check gives the folder, and the panel then answers by itself.
+pub fn ask_where(folder: str) -> Option<str> needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Os, Panel, Post, Prefs, Rt, Win } {
+    let p = Panel.save(Panel.c_save())
+    Panel.set_message(p, ns(SAVE_MESSAGE))
+    Panel.set_name(p, ns(SAVE_NAME))
+    if Panel.file_type(Panel.c_type(), ns("public.mpeg-4")) is .Some(t) { Panel.set_types(p, Base.array(Base.c_array(), [t], 1)) }
+    let checking = !folder.is_empty()
+    if checking { Panel.set_folder(p, Base.file_url(Base.c_url(), ns(folder))) }
+    let said = ask(p, checking)
+    if said != OK && said != STOPPED { return .None }
+    match Panel.url(p) { .Some(u) => .Some(text_of(.Some(Panel.path(u)))), .None => .None }
+}
+
+/// Shows a saved clip in Finder.
+pub fn reveal(path: str) needs { Base, Desk, Panel } { Panel.reveal(Desk.workspace(Desk.c_workspace()), Base.array(Base.c_array(), [Base.file_url(Base.c_url(), ns(path))], 1)) }

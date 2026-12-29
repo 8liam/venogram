@@ -5,7 +5,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); run=/tmp/venogram-run; shots=${SHOTS:-/tmp/venogram-shots}
 app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=; mute=--quiet; synthetic=
-all="orbit idle rest fallback split hold kill life freeze clip"
+all="orbit idle rest fallback split hold kill life freeze clip menu welcome"
 [ $# -gt 0 ] || { echo "checks: $all"; exit 0; }
 mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
@@ -14,20 +14,26 @@ say() { if [ "$2" = ok ]; then echo "PASS $1 ${3:-}"; else echo "FAIL $1 ${3:-}"
 quiet() { i=0; until "$press" wait=0 >/dev/null; do sleep 2; i=$((i+1)); [ $i -lt 60 ] || { echo "SKIP the Mac is in use"; exit 2; }; done; }
 stage() { open -g -n /tmp/venogram-stage/Stage.app --args "$1" solid; sleep 0.8; stage=$(pgrep -nx Stage); }
 # start ARGS...: opens the app with a log and a watchdog for that one process.
-start() { rm -f "$run/log"; open -g -n "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 28; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; }
-finish() { i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 280 ]; do sleep 0.1; i=$((i+1)); done; kill $dog 2>/dev/null || true; wait $dog 2>/dev/null || true; [ -s "$run/log" ] || { say "$1 wrote a log" no; return 1; }; }
+start() { rm -f "$run/log" "$run/err"; open -g -n --stderr "$run/err" "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 28; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; }
+finish() { i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 280 ]; do sleep 0.1; i=$((i+1)); done; kill $dog 2>/dev/null || true; wait $dog 2>/dev/null || true; [ -s "$run/log" ] || { say "$1 wrote a log" no; cat "$run/err"; return 1; }; }
 # synthetic SHARE: a process with files and loopback connections. A line on descriptor 3 makes it open more of both.
 synthetic() { rm -rf "$run/files" "$run/in"; mkfifo "$run/in"; "$root/scripts/synthetic-app.py" "$run/files" "$1" few < "$run/in" > /dev/null 2>&1 & synthetic=$!; exec 3> "$run/in"; while [ ! -e "$run/files/ready" ]; do sleep 0.1; done; }
 # The same sounds with every sample at zero, so that a check at night wakes nobody. The calls cost the same.
 silence() { python3 -c 'import sys
 for p in sys.argv[1:]: b = open(p, "rb").read(); open(p, "wb").write(b[:44] + bytes(len(b) - 44))' "$app"/Contents/Resources/*.wav; codesign --force --sign - "$app" 2>/dev/null; }
+# Pictures of our own windows alone, which works although the stage lies over them.
+windows() { for id in $(/tmp/venogram-stage/pointer windows "$pid"); do screencapture -x -o -l"$id" "$1"; done; }
 get() { tr ' ' '\n' < "$run/log" | sed -n "s/^$1=//p" | head -1; }
 is() { awk "BEGIN { exit !($1) }" && echo ok || echo no; }
 shot() { screencapture -x -R"$2" "$shots/$1.png"; }
 same() { python3 "$root/scripts/compare.py" "$1" "$2"; }
 grants() { say "$1 no permission held" "$(grep -q 'screen=false ax=false listen=false' "$run/log" && echo ok || echo no)"; }
 
-for check in "$@"; do quiet; case $check in
+# The first launch has its own check. Everywhere else it has already been.
+settle() { defaults delete dev.venogram.app >/dev/null 2>&1 || true; [ "$1" = new ] || defaults write dev.venogram.app welcomed -bool YES; }
+trap 'settle new' EXIT
+
+for check in "$@"; do quiet; settle old; case $check in
 orbit)
     stage 13; start --orbit --seconds 9.4; finish orbit; grants orbit
     say "orbit no missed interval" "$(is "$(get missed) == 0 && $(get intervals) > 500")" "($(get missed) of $(get intervals), longest $(get gap_ms_max) ms)"
@@ -52,12 +58,13 @@ life)
     say "life sounds" "$(is "$(get loaded) == 4 && $(get played_open) == 1 && $(get played_close) == 1 && $(get played_vein) == 1 && $(get played_file) >= 1")" "(open $(get played_open), close $(get played_close), vein $(get played_vein), file $(get played_file))"
     say "life sound call" "$(is "$(get sound_call_ms_max) < 1")" "($(get sound_call_ms_max) ms at most)" ;;
 freeze)
-    # Three frozen looks at a process: closed with the cross, with a click outside, and with the hold key. The glass is centred at 500,660.
-    synthetic 0.3; stage 20; start --seconds 18 --pid $synthetic; sleep 0.6
+    # Four frozen looks at a process: closed with the cross, a click outside, the hold key, and by saving a clip. The glass is centred at 500,660.
+    rm -rf "$run/saves"; mkdir "$run/saves"; synthetic 0.3; stage 26; start --seconds 23 --folder "$run/saves" --pid $synthetic; sleep 0.6
     "$press" move=500,660 down wait=1200 click up wait=700 shot="$shots/frozen.png" move=392,626 wait=400 shot="$shots/card-file.png" move=588,666 wait=400 shot="$shots/card-server.png" move=500,600 wait=400 shot="$shots/card-process.png" move=640,827 wait=300 shot="$shots/button.png" click wait=600 \
-        move=500,660 down wait=900 click up wait=300 move=900,660 wait=100 click wait=500 move=500,660 down wait=900 click up wait=400 down wait=300 up >/dev/null; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish freeze; grants freeze
-    say "freeze closes with the cross, a click outside and the key" "$(is "$(get opens) == 3 && $(get freezes) == 3")" "(opened $(get opens), frozen $(get freezes))"
-    say "freeze leaves only the click outside to the stage" "$([ "$clicks" = 900,420 ] && echo ok || echo no)" "($clicks)" ;;
+        move=500,660 down wait=900 click up wait=300 move=900,660 wait=100 click wait=500 move=500,660 down wait=900 click up wait=400 down wait=300 up wait=400 move=500,660 down wait=900 click up wait=300 move=360,827 wait=200 click wait=200 >/dev/null; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish freeze; grants freeze
+    say "freeze closes with the cross, a click outside and the key" "$(is "$(get opens) == 4 && $(get freezes) == 4")" "(opened $(get opens), frozen $(get freezes))"
+    say "freeze leaves only the click outside to the stage" "$([ "$clicks" = 900,420 ] && echo ok || echo no)" "($clicks)"
+    say "freeze saves a clip from its button" "$([ -s "$run/saves/Venogram clip.mp4" ] && echo ok || echo no)" "($(get clip_frames) frames)" ;;
 clip)
     # The last look at a process that opens a file and a connection meanwhile, written as a video while the glass is shut.
     rm -f "$run/clip.mp4"; synthetic 0.3; stage 6; start --clip "$run/clip.mp4" --seconds 4 --pid $synthetic; sleep 2; echo more >&3; finish clip; grants clip
@@ -65,6 +72,22 @@ clip)
     say "clip is H.264, 1080 by 1080, 60 frames a second" "$([ "$probe" = "h264,1080,1080,60/1,$n" ] && echo ok || echo no)" "($probe)"
     say "clip holds the whole look" "$(is "$n >= 205 && $n <= 225")" "($n frames)"
     for t in 0.10 1.4 3.3; do ffmpeg -v error -y -ss $t -i "$run/clip.mp4" -frames:v 1 "$shots/clip-$t.png"; done ;;
+menu)
+    # Every entry, picked as a click would. The stage hides the windows, which answer by themselves. The clip goes to a folder of ours.
+    rm -rf "$run/saves"; mkdir "$run/saves"; stage 24; start --seconds 20 --folder "$run/saves" --pick 11,20,40,30,50; sleep 0.4
+    "$press" down wait=1200 up >/dev/null; sleep 3.4; windows "$run/about.png"; sleep 2.6; windows "$run/save.png"; finish menu; grants menu
+    say "menu picks every entry" "$(is "$(grep -c 'pressed=true' "$run/log") == 5")" "($(grep -c 'pressed=true' "$run/log") of 5)"
+    say "menu saves the last look" "$([ -s "$run/saves/Venogram clip.mp4" ] && echo ok || echo no)" "($(get clip_frames) frames)"
+    say "menu keeps the choices" "$(is "\"$(get key)\" == \"right-command\" && \"$(get sound)\" == \"false\"")" "(key $(get key), sound $(get sound))"
+    # After a restart the chosen key opens the glass, and so does the next one at once.
+    quiet; start --seconds 6 --folder "$run/saves" --pick 12; sleep 0.3; "$press" key=right-command down wait=500 up wait=1500 key=control-option down wait=500 up >/dev/null; finish menu
+    say "menu each key opens the glass" "$(is "$(get opens) == 2 && \"$(get key)\" == \"control-option\" && \"$(get sound)\" == \"false\"")" "(opened $(get opens), key $(get key), sound $(get sound))" ;;
+welcome)
+    # After the first launch the glass opens once by itself, and never again.
+    settle new; stage 24; start --seconds 11; sleep 4; screencapture -x "$shots/welcome.png"; finish welcome; grants welcome
+    say "welcome opens by itself" "$(is "$(get opens) == 1 && $(get frames) > 480 && $(get frames) < 530")" "(opened $(get opens), $(get frames) frames)"
+    start --seconds 3; finish welcome; say "welcome only once" "$(is "$(get opens) == 0")" "(opened $(get opens))"
+    settle new; start --seconds 6; sleep 1.6; "$press" down wait=600 up >/dev/null; finish welcome; say "welcome ends with the first hold" "$(is "$(get opens) == 1 && $(get frames) < 200")" "($(get frames) frames)" ;;
 fallback)
     stage 7; start --at 500 420 --seconds 3 --fallback; sleep 1.2; shot fallback 200,360,600,600; finish fallback
     say "fallback draws its own film" "$(is "\"$(get live)\" == \"false\" && $(get frames) > 100")" "(see $shots/fallback.png)" ;;

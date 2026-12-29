@@ -31,7 +31,7 @@ const ACCESSORY: i64 = 1
 const MOST_STOPS: u64 = 8
 
 /// Handles events until the time is up or the person quits. Returns the report for the log.
-fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str needs { Audio, Back, Base, Ct, Desk, Keys, Kit, Mouse, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.Unsafe, std.sys.Clock } {
+fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mouse, Mtl, Os, Panel, Point, Post, Prefs, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.Unsafe, std.sys.Clock } {
     let .Some(target) = make_target() else { return "no target\n" }
     let mode = kept(RUN_LOOP_MODE)
     let past = Kit.past(Kit.c_date())
@@ -42,7 +42,7 @@ fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, 
     let watching = watch_keys()
     g.stats.note("keys_watched=$watching")
     let end = if opts.seconds > 0.0 { start + opts.seconds } else { FOREVER }
-    let writing = false
+    let s = Session.new(target, opts, day_made(table), mut g)
     g.stats.begin()
     if opts.mode != Mode.Normal {
         let d = g.overlay.first_display()
@@ -54,12 +54,11 @@ fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, 
     }
     while true {
         let now = Os.now()
-        if opts.mode == Mode.Clip && g.is_shut() && !writing {
-            if g.last_look(opts.out) is .Some(j) { writing = w.clips.try_send(j) is .Ok(_) }
-        }
-        if now >= end || opts.mode != Mode.Normal && g.is_shut() && !writing { break }
+        s.tend(mut g, now, renderer, w)
+        if opts.mode == Mode.Clip && g.is_shut() && !s.is_writing() && now < end { s.write(mut g, opts.out, w) }
+        if now >= end || s.quitting || opts.mode != Mode.Normal && g.is_shut() && !s.is_writing() { break }
         let pool = Rt.pool_push()
-        let sleep = std.num.min(end - now, g.patience(now) ?? FOREVER)
+        let sleep = std.num.min(end - now, std.num.min(g.patience(now) ?? FOREVER, s.patience(now) ?? FOREVER))
         let until = if sleep == FOREVER { Kit.future(Kit.c_date()) } else { Kit.soon(Kit.c_date(), sleep) }
         let due = false
         let first = Kit.next_event(app, ANY_EVENT, until, mode, true)
@@ -71,10 +70,11 @@ fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, 
             if g.is_shut() { g.stats.wakes_at_rest += 1 }
             match wake_of(ev) {
                 .Some(.Tick) => due = true,
+                .Some(.Keys) => (),
                 .Some(.Screens) => { g.shut(w); g.overlay.rebuild(renderer) },
                 .Some(.Click) => g.click_outside(),
-                .Some(.Clip(frames)) => { writing = false; g.stats.note("clip_frames=$frames"); if opts.mode == Mode.Clip { end = now } },
-                .Some(_) => (),
+                .Some(.Clip(frames)) => { s.written(mut g, frames, renderer); if opts.mode == Mode.Clip { end = now } },
+                .Some(.Pick(tag)) => if pick_of(tag) is .Some(p) { s.pick(p, mut g, renderer, w) },
                 .None => if !g.take_event(ev, w) { Kit.send_event(app, ev) },
             }
             continue(Kit.next_event(app, ANY_EVENT, past, mode, true))
@@ -85,11 +85,11 @@ fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, 
         Rt.pool_pop(pool)
     }
     g.shut(w)
-    g.report()
+    "${s.report()}${g.report()}"
 }
 
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Mouse, Point, Audio, Film, Pic, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
+    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Bar, Mouse, Panel, Point, Prefs, Audio, Film, Pic, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
         let opts = Options.read(std.os.args())
         let pool = Rt.pool_push()
         let app = Post.shared_app(Post.c_app())
@@ -113,7 +113,7 @@ pub fn main() -> u8 {
             let helper = fork { scout(asks, from_scout, renderer.dev) }
             let cutter = fork { cut_clips(jobs, renderer) }
             let ok = true
-            if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, resources, renderer, app, start, w)) }
+            if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, resources, table, renderer, app, start, w)) }
             let _ = w.orders.send(.Quit)
             std.sync.Sink.close(w.asks)
             std.sync.Sink.close(w.clips)

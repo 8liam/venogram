@@ -4,6 +4,9 @@ namespace venogram
 /// A press must last this long before anything shows.
 const HOLD_DELAY: f64 = 0.12
 const CLOSE_TIME: f64 = 0.17
+/// Shrinking into the menu bar item takes longer, because the eye has to follow it there.
+const HOME_TIME: f64 = 0.45
+const WELCOME_TIME: f64 = 8.0
 /// The first frame shows the glass this far into its opening, because at 0 there is nothing to see.
 const HEAD_START: f64 = 0.012
 /// A window must be under the pointer this long before the glass moves on to it.
@@ -28,6 +31,8 @@ pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots:
 /// Why the glass is open.
 @derive(Copy) pub enum Cause {
     Key,
+    /// The first launch opened it, until this moment. The person's clicks and pointer stay their own.
+    Welcome(f64),
     /// A check opened it, until this moment.
     Script(f64),
 }
@@ -42,7 +47,8 @@ enum State {
     Closing { since: f64, opened: f64, to: Way },
 }
 /// Where the glass is while it shrinks.
-@derive(Copy) enum Way { Along, Here }
+@derive(Copy) enum Way { Along, Here, Toward { from: Pt, to: Pt } }
+fn Way.time(w: Way) -> f64 { if w is .Toward { .. } { HOME_TIME } else { CLOSE_TIME } }
 /// Where the glass goes.
 pub enum Path { Pointer, Orbit(Rect), Still(Pt), Tour(Vec<Stop>) }
 
@@ -54,7 +60,7 @@ pub struct Glass {
     under: Owner, other: Option<(Found, f64)>, looked: u64
     /// The last question to the scout, and when it was asked.
     asked: (i64, f64)
-    place: Pt, last: f64, reduced: bool, stop: u64
+    place: Pt, pub home: Pt, last: f64, reduced: bool, stop: u64
 }
 
 pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds, fixed: i32) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
@@ -62,7 +68,7 @@ pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds,
         renderer, overlay: move overlay, anatomy: anatomy.Anatomy.new(), scene: Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: 1.0 }
         state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], reel: anatomy.Reel.new(), cursor: Cursor.new(), stats: Stats.new(), sounds: move sounds, heard: (0, 0), hand: Hand.new(), wants_clip: false
         fixed, me: std.os.current_pid().to_i32(), under: Owner { window: 0, pid: 0, layer: 0 }, other: .None, looked: 0, asked: (0, 0.0)
-        place: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0
+        place: Pt { x: 0.0, y: 0.0 }, home: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0
     }
 }
 
@@ -107,7 +113,7 @@ fn Glass.aim(mut g: Glass, w: Wires) -> Found needs { Base, Ct, Desk, Keys, Os, 
 }
 
 /// Moves between states. The event loop calls this after every wake.
-pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Audio, Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
+pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Audio, Base, Ct, Desk, Keys, Kit, Os, Point, Post, Rt, Win } {
     match g.state {
         .Shut => if g.key.alone() {
             g.place = Kit.mouse(Post.c_event())
@@ -121,16 +127,19 @@ pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Audio, Base, Ct, 
             g.state = if g.key.down() { .Spent } else { .Shut }
         } else if now - since >= HOLD_DELAY { let s = over.clone(); g.open(now, .Key, move s) },
         .Open { cause, .. } => {
-            let over = match cause { .Key => !g.key.down(), .Script(until) => now >= until }
-            if over { g.close(now, .Along) }
+            match cause {
+                .Key => if !g.key.down() { g.close(now, .Along) },
+                .Script(until) => if now >= until { g.close(now, .Along) },
+                .Welcome(until) => if g.key.alone() { g.take_over() } else if now >= until { g.close(now, .Toward { from: g.place, to: g.home }) },
+            }
         },
         .Frozen { since, armed } => if !g.key.down() { g.state = .Frozen { since, armed: true } } else if armed && g.key.alone() { g.close(now, .Here) },
-        .Closing { since, .. } => if now - since >= CLOSE_TIME { g.shut(w) },
+        .Closing { since, to, .. } => if now - since >= to.time() { g.shut(w) },
     }
 }
 
 /// Opens the glass at once, for checks.
-pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Audio, Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
+pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Audio, Base, Ct, Desk, Keys, Kit, Os, Point, Post, Rt, Win } {
     g.place = g.goal(0.0)
     let f = g.aim(w)
     // A tour ends with its last stop.
@@ -138,7 +147,7 @@ pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Audio, Ba
     g.open(now, .Script(std.num.min(until, last)), subject(f))
 }
 
-fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) needs { Audio, Base, Ct, Desk, Mtl, Os, Point, Rt, Win } {
+fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) needs { Audio, Desk, Os, Point, Rt, Win } {
     g.stats.opens += 1
     g.reduced = reduced_motion()
     g.state = .Open { since: now, cause }
@@ -149,11 +158,25 @@ fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) 
     g.reel.begin(g.anatomy)
     g.heard = (0, 0)
     g.sounds.play(.Open)
-    if cause is .Key {
-        g.overlay.catch_mouse(true)
-        g.cursor.hide(true)
-    }
+    if cause is .Key { g.grab() }
 }
+
+/// Opens the glass by itself after the first launch, over whatever is under the pointer.
+pub fn Glass.welcome(mut g: Glass, now: f64, w: Wires) needs { Audio, Base, Ct, Desk, Keys, Kit, Os, Point, Post, Rt, Win } {
+    g.place = g.overlay.keep_inside(Kit.mouse(Post.c_event()), anatomy.RADIUS)
+    let f = g.aim(w)
+    g.open(now, .Welcome(now + WELCOME_TIME), subject(f))
+    g.anatomy.say("Hold ${g.key.phrase()} to look inside")
+}
+/// The person holds the key during the welcome: from here it is a look like any other.
+fn Glass.take_over(mut g: Glass) needs { Point, Win } {
+    let .Open { since, .. } = g.state else { return }
+    g.state = .Open { since, cause: .Key }
+    g.anatomy.say("")
+    g.grab()
+}
+/// The pointer and its clicks belong to the glass.
+fn Glass.grab(mut g: Glass) needs { Point, Win } { g.overlay.catch_mouse(true); g.cursor.hide(true) }
 
 fn Glass.close(mut g: Glass, now: f64, to: Way) needs { Audio, Keys, Os, Post, Rt } {
     let since = match g.state { .Open { since, .. } => since, .Frozen { since, .. } => since, _ => return }
@@ -164,7 +187,7 @@ fn Glass.close(mut g: Glass, now: f64, to: Way) needs { Audio, Keys, Os, Post, R
 }
 
 /// Takes the glass away at once and lets the sampler rest.
-pub fn Glass.shut(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Point, Post, Rt, Win } {
+pub fn Glass.shut(mut g: Glass, w: Wires) needs { Keys, Point, Post, Rt, Win } {
     if !g.is_showing() { return }
     g.unhand()
     g.overlay.hide()
@@ -176,6 +199,12 @@ pub fn Glass.shut(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Point, Po
 /// Where the glass wants to be, `t` seconds after it opened.
 fn Glass.goal(g: Glass, t: f64) -> Pt needs { Kit, Post } {
     if g.state is .Frozen { .. } || g.state is .Closing { to: .Here, .. } { return g.place }
+    // The welcome has a line at its foot, so all of it must be on the display.
+    if g.state is .Open { cause: .Welcome(_), .. } { return g.overlay.keep_inside(Kit.mouse(Post.c_event()), anatomy.RADIUS) }
+    if g.state is .Closing { since, opened, to: .Toward { from, to } } {
+        let s = anatomy.clamp01((opened + t - since) / HOME_TIME)
+        return Pt { x: from.x + (to.x - from.x) * s * s, y: from.y + (to.y - from.y) * s * s }
+    }
     match g.path {
         .Pointer => Kit.mouse(Post.c_event()),
         .Orbit(r) => Pt { x: r.x + r.w * (0.5 + 0.27 * std.f64.cos(t * 1.1)), y: r.y + r.h * (0.5 + 0.20 * std.f64.sin(t * 1.7)) },
@@ -196,7 +225,7 @@ fn Glass.size(g: Glass, now: f64) -> f64 {
     match g.state {
         .Open { since, .. } => anatomy.opening(now - since + HEAD_START),
         .Frozen { since, .. } => anatomy.opening(now - since + HEAD_START),
-        .Closing { since, opened, .. } => { let s = anatomy.clamp01((now - since) / CLOSE_TIME); anatomy.opening(now - opened + HEAD_START) * (1.0 - s * s * s) },
+        .Closing { since, opened, to } => { let s = anatomy.clamp01((now - since) / to.time()); anatomy.opening(now - opened + HEAD_START) * (1.0 - s * s * s) },
         _ => 0.0,
     }
 }
