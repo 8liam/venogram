@@ -6,6 +6,8 @@ const USAGE_EVERY: u64 = 250 * MS
 const OPEN_EVERY: u64 = 500 * MS
 const TABLE_EVERY: u64 = 1000 * MS
 /// CPU needs two samples, so the second comes soon after the first.
+/// Typing with the hold key down looks like a press for a moment. nettop starts only when the press lasts.
+const PATIENCE: u64 = 120_000_000
 const SECOND_LOOK: u64 = 60 * MS
 /// nettop costs 0.35 s of CPU to start, so it stays a little after the glass shuts.
 const LINGER: u64 = 5000 * MS
@@ -244,7 +246,7 @@ pub fn Sampler.full(mut s: Sampler) -> model.Snapshot needs { Kernel, std.Unsafe
 pub fn sample(orders: std.sync.Channel<model.Order>, flow_orders: std.sync.Sink<FlowOrder>, flow_samples: std.sync.Channel<FlowSample>, out: std.sync.Sink<model.Snapshot>, table: str) needs { Kernel, std.Unsafe } {
     let s = Sampler.new(table)
     let watching = false
-    let rested: u64 = 0
+    let (since, rested): (u64, u64) = (0, 0)
     let (usage_at, open_at, table_at): (u64, u64, u64) = (0, 0, 0)
     loop {
         let now = std.perf.now_ns()
@@ -258,12 +260,7 @@ pub fn sample(orders: std.sync.Channel<model.Order>, flow_orders: std.sync.Sink<
             .Some(.Quit) => break,
             .Some(.Rest) => { watching = false; rested = std.perf.now_ns(); continue },
             .Some(.Watch(pid)) => {
-                if s.state == Flows.Off {
-                    // Leave nothing from the last run that could pass for a new sample.
-                    while flow_samples.try_recv() is .Ok(_) { }
-                    s.state = .Asked
-                    let _ = flow_orders.try_send(.Start)
-                }
+                if !watching { since = std.perf.now_ns() }
                 s.aim(pid)
                 watching = true
                 let _ = out.try_send(s.full())
@@ -286,6 +283,12 @@ pub fn sample(orders: std.sync.Channel<model.Order>, flow_orders: std.sync.Sink<
             match sample { .Flows(at, flows) => { s.take_flows(at, flows); fresh = true }, .Limited => s.state = .Broken }
         }
         let t = std.perf.now_ns()
+        if s.state == Flows.Off && t - since >= PATIENCE {
+            // Leave nothing from the last run that could pass for a new sample.
+            while flow_samples.try_recv() is .Ok(_) { }
+            s.state = .Asked
+            let _ = flow_orders.try_send(.Start)
+        }
         if t >= table_at { s.look_at_table(); table_at = t + TABLE_EVERY }
         s.look_at_usage()
         if t >= open_at { s.look_at_open(); open_at = t + OPEN_EVERY; fresh = true }

@@ -93,7 +93,7 @@ const NO_NODE: Node = Node { life: Life.Free, id: 0, parent: 0, cpu: 0.0, want_c
 const NO_LEAF: Leaf = Leaf { life: Life.Free, id: 0, seat: 0, order: 0 }
 const NO_VEIN: Vein = Vein { life: Life.Free, id: 0, seat: 0, strands: 0, sent: 0.0, got: 0.0 }
 
-pub fn Anatomy.new(reduced: bool) -> Anatomy {
+pub fn Anatomy.new() -> Anatomy {
     let labels: Vec<Text> = Vec.with_capacity<Text>(LABELS)
     for i in 0..LABELS {
         let face: Face = if i == L_TITLE { .Title } else if i >= L_FILE && i < L_FOLDER || i >= L_SERVER && i < L_DETAIL || i == L_CARD { .Strong } else if i < L_FILE || i >= L_MIDDLE && i < L_SIDE { .Body } else { .Small }
@@ -101,7 +101,7 @@ pub fn Anatomy.new(reduced: bool) -> Anatomy {
     }
     Anatomy {
         labels, subject: .Nothing, next: .None, waiting: .None, exit: .Staying
-        now: 0.0, beatclock: 0.0, reduced, trail: Trail { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0 }, fresh_trail: true, gx: 0.0, gy: 0.0
+        now: 0.0, beatclock: 0.0, reduced: false, trail: Trail { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0 }, fresh_trail: true, gx: 0.0, gy: 0.0
         nodes: Vec.filled<Node>(7, NO_NODE), leaves: Vec.filled<Leaf>(6, NO_LEAF), veins: Vec.filled<Vein>(5, NO_VEIN), cpu: [], traffic: []
         snap: no_snapshot(), taken: false, orders: Map.new<u64, u64>(), order: 0, files_known: false, servers_known: false
         gone: .None, foot: "", new_files: 0, new_servers: 0
@@ -117,7 +117,9 @@ fn Anatomy.set(mut a: Anatomy, slot: u64, move s: str) {
 }
 
 /// Starts the picture of `s` from nothing. The glass itself is the app's business.
-pub fn Anatomy.open(mut a: Anatomy, move s: Subject) {
+pub fn Anatomy.open(mut a: Anatomy, move s: Subject, reduced: bool) {
+    a.reduced = reduced
+    a.beatclock = 0.0
     a.exit = .Staying
     a.next = .None
     a.waiting = .None
@@ -153,6 +155,11 @@ fn Anatomy.begin(mut a: Anatomy, move s: Subject) {
 
 /// The pid the picture is of, or will be of once the old one has left. 0 means no window.
 pub fn Anatomy.pid(a: Anatomy) -> i32 { match a.next { .Some(s) => s.pid(), .None => a.subject.pid() } }
+
+/// The pid of the app that is drawn now. 0 means none.
+pub fn Anatomy.drawn(a: Anatomy) -> i32 { a.subject.pid() }
+/// How many processes, files and servers are known.
+pub fn Anatomy.known(a: Anatomy) -> (u64, u64, u64) { (a.snap.procs.len(), a.snap.files.len(), a.snap.servers.len()) }
 
 /// Moves on to another window: the old anatomy leaves first.
 pub fn Anatomy.swap(mut a: Anatomy, move s: Subject) {
@@ -236,6 +243,8 @@ pub fn Anatomy.take(mut a: Anatomy, move s: model.Snapshot) {
     a.number_files()
     a.seat_files()
     a.seat_servers()
+    // A program that is no app has no name of its own until the kernel gives one.
+    if a.labels[L_TITLE].text.is_empty() { for p in a.snap.procs { if p.link == model.Link.Root { let s = fitted(.Title, p.name, 160.0); a.set(L_TITLE, move s); break } } }
     a.write_heart()
     a.write_foot()
     a.write_side()
@@ -385,8 +394,8 @@ fn Anatomy.seat_files(mut a: Anatomy) {
         if shown { continue }
         if place == places { if oldest < places { a.leaves[oldest].life = .Leaving(a.now) }; continue }
         let born = a.birth(place, batch, FILE_START, FILE_STEP)
-        let room = file_room(place)
-        let (name, folder) = (fitted(.Strong, f.name, room), fitted(.Small, f.folder, room))
+        let (name_room, folder_room) = file_room(place)
+        let (name, folder) = (fitted(.Strong, f.name, name_room), fitted(.Small, f.folder, folder_room))
         a.leaves[place] = Leaf { life: .Here(born), id: f.id, seat: a.seat_of(f.owner), order: ranked[k].0 }
         a.set(L_FILE + place, move name)
         a.set(L_FOLDER + place, move folder)
@@ -426,14 +435,15 @@ fn Anatomy.seat_servers(mut a: Anatomy) {
             let v = a.snap.servers[ranked[k]]
             if v.id != a.veins[i].id { continue }
             found = true
-            let detail = server_detail(v, server_room(i))
+            let (name_room, detail_room) = server_room(i)
+            let detail = server_detail(v, detail_room)
             a.veins[i].seat = a.seat_of(v.owner)
             a.veins[i].strands = std.num.min(5, v.count.to_u64())
             a.veins[i].sent = pulse(v.sent)
             a.veins[i].got = pulse(v.got)
             if lowest == places || k > lowest_rank { lowest = i; lowest_rank = k }
             // The label can improve: the process at the other end is known only once nettop has answered.
-            let name = fitted(.Strong, server_name(v.label, v.address, true), server_room(i))
+            let name = fitted(.Strong, server_name(v.label, v.address, true), name_room)
             a.set(L_SERVER + i, move name)
             a.set(L_DETAIL + i, move detail)
         }
@@ -455,8 +465,8 @@ fn Anatomy.seat_servers(mut a: Anatomy) {
             break
         }
         let born = a.birth(place, batch, SERVER_START, SERVER_STEP)
-        let room = server_room(place)
-        let (name, detail) = (fitted(.Strong, server_name(v.label, v.address, true), room), server_detail(v, room))
+        let (name_room, detail_room) = server_room(place)
+        let (name, detail) = (fitted(.Strong, server_name(v.label, v.address, true), name_room), server_detail(v, detail_room))
         a.veins[place] = Vein { life: .Here(born), id: v.id, seat: a.seat_of(v.owner), strands: std.num.min(5, v.count.to_u64()), sent: pulse(v.sent), got: pulse(v.got) }
         a.set(L_SERVER + place, move name)
         a.set(L_DETAIL + place, move detail)

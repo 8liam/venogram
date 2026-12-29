@@ -180,7 +180,7 @@ fn Anatomy.draw_frozen(a: Anatomy, mut f: Frame, keep: f64) {
     let show = a.focus * keep
     plate(mut f.plates, .Card, x, y, CARD_WIDTH * 0.5, h * 0.5, CARD_RADIUS, 1.0, BONE, show)
     let (left, top) = (x - CARD_WIDTH * 0.5 + CARD_PADDING, y + h * 0.5 - CARD_PADDING)
-    for i in 0..a.card { word(mut f.notes, L_CARD + i, 0.0, 0.0, left, top - CARD_HEAD - CARD_LINE * i.to_f64() + 2.0, 0.0, if i == 0 { COOL } else { MUTED }, show) }
+    for i in 0..a.card { note(mut f.notes, L_CARD + i, left, top - CARD_HEAD - CARD_LINE * i.to_f64() + 2.0, 0.0, if i == 0 { COOL } else { MUTED }, show) }
 }
 
 /// The centre of the card: beside its item, towards the middle, and all of it inside the glass.

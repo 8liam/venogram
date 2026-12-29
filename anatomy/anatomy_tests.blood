@@ -17,7 +17,7 @@ fn sample(at: f64, procs: u64, files: u64, servers: u64) -> model.Snapshot {
     for i in 1..=servers { s.servers.push(server(i, 1 + i % procs, 9000.0 - 1000.0 * i.to_f64())) }
     s
 }
-fn opened(move title: str) -> Anatomy { let a = Anatomy.new(false); a.open(.App { pid: 7, title: move title }); a }
+fn opened(move title: str) -> Anatomy { let a = Anatomy.new(); a.open(.App { pid: 7, title: move title }, false); a }
 fn run(mut a: Anatomy, seconds: f64) { for _ in 0..(seconds * 60.0).to_u64() { a.step(1.0 / 60.0, 0.0, 0.0) } }
 fn proc_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for i in 1..7 { v.push(if a.nodes[i].life.is_here() { a.nodes[i].id } else { 0 }) }; v }
 fn file_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for l in a.leaves { v.push(if l.life.is_here() { l.id } else { 0 }) }; v }
@@ -281,8 +281,8 @@ test "names, rates and paths are shortened as designed" {
 }
 
 test "reduced motion shows links whole and draws no rings" {
-    let a = Anatomy.new(true)
-    a.open(.App { pid: 7, title: "Sample" })
+    let a = Anatomy.new()
+    a.open(.App { pid: 7, title: "Sample" }, true)
     a.take(sample(0.0, 3, 3, 3))
     run(mut a, 0.32)
     let f = Frame.new()

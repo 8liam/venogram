@@ -12,6 +12,11 @@ const SIDE_STEP: f64 = 13.0
 const FOOT_Y: f64 = -222.0
 /// Labels stay this far inside the glass.
 const MARGIN: f64 = 4.0
+/// Edges of the two lines beside a node, relative to it.
+const NAME_LOW: f64 = -5.0
+const NAME_HIGH: f64 = 10.5
+const DETAIL_LOW: f64 = -18.0
+const DETAIL_HIGH: f64 = -5.0
 const DIMMED: f64 = 0.35
 const FADE: f64 = 0.12
 
@@ -19,8 +24,19 @@ fn file_x(y: f64) -> f64 { -0.62 * std.f64.sqrt(COLUMN * COLUMN - y * y) }
 fn server_x(y: f64) -> f64 { 0.496 * std.f64.sqrt(COLUMN * COLUMN - y * y) }
 /// Half the width of the glass at the height of a label whose farthest edge is `y` from the centre.
 fn half_width(y: f64) -> f64 { std.f64.sqrt(std.num.max(0.0, (RADIUS - MARGIN) * (RADIUS - MARGIN) - y * y)) }
-fn file_room(i: u64) -> f64 { let (x, y) = bend(file_x(FILE_ROWS[i]), FILE_ROWS[i]); x - FILE_GAP + half_width(std.f64.abs(y) + if y > 0.0 { 10.0 } else { 18.0 }) }
-fn server_room(i: u64) -> f64 { let (x, y) = bend(server_x(SERVER_ROWS[i]), SERVER_ROWS[i]); half_width(std.f64.abs(y) + if y > 0.0 { 10.5 } else { 17.5 }) - x - SERVER_GAP }
+/// Farthest edge from the middle of a line of text that runs from `low` to `high` relative to a node at height `y`.
+fn farthest(y: f64, low: f64, high: f64) -> f64 { std.num.max(std.f64.abs(y + low), std.f64.abs(y + high)) }
+/// Room for a file's name and folder, and for a server's name and detail, between the node and the rim.
+fn file_room(i: u64) -> (f64, f64) {
+    let (x, y) = bend(file_x(FILE_ROWS[i]), FILE_ROWS[i])
+    let left = x - FILE_GAP
+    (left + half_width(farthest(y, NAME_LOW, NAME_HIGH)), left + half_width(farthest(y, DETAIL_LOW, DETAIL_HIGH)))
+}
+fn server_room(i: u64) -> (f64, f64) {
+    let (x, y) = bend(server_x(SERVER_ROWS[i]), SERVER_ROWS[i])
+    let right = x + SERVER_GAP
+    (half_width(farthest(y, NAME_LOW, NAME_HIGH)) - right, half_width(farthest(y, DETAIL_LOW, DETAIL_HIGH)) - right)
+}
 
 /// How present an item is: its link, its node and its label.
 @derive(Copy) struct Presence { link: f64, node: f64, text: f64, age: f64 }
