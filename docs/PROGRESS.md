@@ -1,0 +1,32 @@
+# Progress
+
+- Phase: 1, research
+- Last finished: environment check, Blood 0.0.26 installed and checksum matched
+- Running: researcher and data scout
+- Next: when both finish, read the research deliverables and apply the gate
+- Open problems: none
+
+## Added by the human after launch
+
+Phase 4, only after the final review passes: make a promo video with https://github.com/anomalyco/bloodshot. Film the real app, using synthetic windows and test processes so nothing personal appears. The video stays local or in the private repo, since the brief forbids public uploads.
+
+## Working folder
+
+`ROOT=/Volumes/predator/t3-offload/scratch/2026-12-29-venogram-self-orchestrating-build-you-415eb3a6`
+
+- `$ROOT/BRIEF.md`: the original brief, word for word
+- `$ROOT/tools/blood`: pinned compiler, 0.0.26
+- `$ROOT/tools/blood-src`: matching source, tag v0.0.26, commit 5e39bf1df33b6f948a10ad29dc8060682bf0233d
+- `$ROOT/venogram`: becomes the repo
+
+## Threads
+
+| Role | Thread | Task | Model and effort |
+|---|---|---|---|
+| Orchestrator | 6ab0c6a9-e5c7-408a-b778-14b2415eb3a6 | | claude-opus-5-6, high |
+| Researcher | thread:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A0b2b29c2-d9dc-466b-8600-4ff0bb11f9b7 | node:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A0b2b29c2-d9dc-466b-8600-4ff0bb11f9b7 | claude-opus-5-6, xhigh (confirmed by launch result) |
+| Data scout | thread:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A4ff9f226-9a2f-47f9-b2be-17a17a131e6b | node:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A4ff9f226-9a2f-47f9-b2be-17a17a131e6b | claude-opus-5-6, medium |
+
+## Test machine
+
+Apple M6, 32 GB, macOS 27.0.1 (26A434), Xcode 27.3, one 1920x1080 display at 60 Hz, scale 1.0. No second display, so unplugging one cannot be tested physically.

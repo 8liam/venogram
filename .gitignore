@@ -1,0 +1,15 @@
+.DS_Store
+/.tools/
+/build/
+/dist/
+/target/
+/scratch/
+*.dSYM/
+*.o
+*.metallib
+*.log
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
