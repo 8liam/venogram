@@ -18,11 +18,12 @@ pub const BACKDROP: Clear = Clear { r: 0.016, g: 0.027, b: 0.039, a: 1.0 }
 pub const NOTHING: Clear = Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 
 /// A square texture to draw into, with labels drawn for its size.
-pub struct Canvas { pub target: Obj, pub px: u64, pub atlas: Atlas, pub sheet: Sheet }
-pub fn Canvas.new(r: Renderer, px: u64) -> Canvas needs { Ct, Pic } {
+pub struct Canvas { pub target: Obj, pub px: u64, radius: f64, pub atlas: Atlas, pub sheet: Sheet }
+/// `radius` is that of the glass in it, in points.
+pub fn Canvas.new(r: Renderer, px: u64, radius: f64) -> Canvas needs { Ct, Pic } {
     let d = Ct.tex_desc(Ct.c_texdesc(), BGRA8, px, px, false)
     Pic.set_usage(d, DRAW_AND_READ)
-    Canvas { target: Ct.new_texture(r.dev, d), px, atlas: Atlas.new(r.dev, px.to_f64() / SIZE), sheet: Sheet.new() }
+    Canvas { target: Ct.new_texture(r.dev, d), px, radius, atlas: Atlas.new(r.dev, px.to_f64() / breadth(radius)), sheet: Sheet.new() }
 }
 pub fn Canvas.free(c: Canvas) needs { Rt } { Rt.release(c.target); Rt.release(c.atlas.tex) }
 
@@ -30,7 +31,7 @@ pub fn Canvas.free(c: Canvas) needs { Rt } { Rt.release(c.target); Rt.release(c.
 pub fn Canvas.draw(mut c: Canvas, r: Renderer, s: Scene, labels: Vec<anatomy.Text>, open: f64, clear: Clear) needs { Base, Ct, Mtl, Pic, Rt } {
     c.atlas.fit(s.frame, labels, mut c.sheet)
     let cb = Mtl.command_buffer(r.queue)
-    r.paint(cb, c.target, clear, Light { t: s.t, scale: c.px.to_f64() / SIZE, open, film: FILM_ALONE, wave: s.wave }, s.frame, c.sheet, s.icon, c.atlas.tex)
+    r.paint(cb, c.target, clear, Light { t: s.t, scale: c.px.to_f64() / breadth(c.radius), open, film: FILM_ALONE, radius: c.radius, wave: s.wave }, s.frame, c.sheet, s.icon, c.atlas.tex)
     Mtl.commit(cb)
     Pic.wait_done(cb)
 }

@@ -89,7 +89,7 @@ fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, 
 }
 
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Bar, Mouse, Panel, Point, Prefs, Audio, Film, Pic, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
+    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Bar, Mouse, Paint, Panel, Point, Prefs, Audio, Film, Pic, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
         let opts = Options.read(std.os.args())
         let pool = Rt.pool_push()
         let app = Post.shared_app(Post.c_app())
@@ -99,6 +99,7 @@ pub fn main() -> u8 {
         let resources = text_of(.Some(Base.resource_path(Base.main_bundle(Base.c_bundle()))))
         let table = std.sys.Fs.read_text("$resources/ranges.tsv") ?? ""
         let .Some(renderer) = Renderer.new() else { return 4 }
+        if opts.mode == Mode.Icon { return if draw_icon(renderer, opts.out) { 0 } else { 3 } }
         let orders: std.sync.Channel<model.Order> = std.sync.Channel.new<model.Order>(8)
         let asks: std.sync.Channel<Ask> = std.sync.Channel.new<Ask>(8)
         let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(1)

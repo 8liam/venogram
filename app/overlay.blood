@@ -202,7 +202,7 @@ pub fn Overlay.show(mut o: Overlay, r: Renderer, at: Pt, open: f64, s: Scene, la
             o.panes[i].atlas.fit(s.frame, labels, mut o.sheet)
             if Win.next_drawable(o.panes[i].metal) is .Some(d) {
                 let cb = Mtl.command_buffer(r.queue)
-                let light = Light { t: s.t, scale: o.panes[i].scale, open: 1.0, film: if o.panes[i].live { FILM } else { FILM_ALONE }, wave: s.wave }
+                let light = Light { t: s.t, scale: o.panes[i].scale, open: 1.0, film: if o.panes[i].live { FILM } else { FILM_ALONE }, radius: anatomy.RADIUS, wave: s.wave }
                 r.paint(cb, Win.texture(d), Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, light, s.frame, o.sheet, s.icon, o.panes[i].atlas.tex)
                 Mtl.commit(cb)
                 Win.wait_scheduled(cb)

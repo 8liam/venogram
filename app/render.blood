@@ -7,6 +7,8 @@ namespace venogram
 pub const PAD: f64 = 24.0
 /// Width of everything drawn for one glass.
 pub const SIZE: f64 = 2.0 * anatomy.RADIUS + 2.0 * PAD
+/// The same for a glass of another radius.
+pub fn breadth(radius: f64) -> f64 { 2.0 * radius + 2.0 * PAD }
 /// Darkness of the film over a live view, and alone.
 pub const FILM: f64 = 0.70
 pub const FILM_ALONE: f64 = 0.92
@@ -98,10 +100,12 @@ fn pipe(dev: Obj, lib: Obj, name: str) -> Option<Obj> needs { Base, Mtl } {
     /// Size of the glass within its picture. On screen the layer is scaled instead, so this is 1.
     pub open: f64,
     pub film: f64,
+    /// Radius of the glass in points. Smaller than usual, everything in it looks bigger.
+    pub radius: f64,
     /// 1, or 0 to keep the links still.
     pub wave: f64,
 }
-fn uniforms(l: Light) -> [f32; 8] { [l.t.to_f32(), l.scale.to_f32(), SIZE.to_f32(), anatomy.RADIUS.to_f32(), l.open.to_f32(), l.film.to_f32(), l.wave.to_f32(), 0.0] }
+fn uniforms(l: Light) -> [f32; 8] { [l.t.to_f32(), l.scale.to_f32(), breadth(l.radius).to_f32(), l.radius.to_f32(), l.open.to_f32(), l.film.to_f32(), l.wave.to_f32(), 0.0] }
 
 fn draw(en: Obj, p: Obj, v: Vec<anatomy.Inst>, corners: u64) needs { Mtl } {
     if v.is_empty() { return }

@@ -32,7 +32,7 @@ fn snapshot(later: bool) -> model.Snapshot {
 /// The picture `seconds` after the glass opened. A file and a server arrive at 1.2.
 pub fn look(path: str, seconds: f64) -> bool needs { venogram.Base, venogram.Ct, venogram.Desk, venogram.Mtl, venogram.Os, venogram.Pic, venogram.Rt } {
     let .Some(r) = venogram.Renderer.new() else { return false }
-    let canvas = venogram.Canvas.new(r, PICTURE)
+    let canvas = venogram.Canvas.new(r, PICTURE, anatomy.RADIUS)
     let a = anatomy.Anatomy.new()
     a.open(.App { pid: ICON_PID, title: "Sample Editor" }, false)
     a.say("Synthetic data")

@@ -81,7 +81,7 @@ fn Job.export(j: Job, r: Renderer, path: str) -> u64 needs { Audio, Base, Ct, De
     Film.add_input(w, i)
     if !Film.start(w) { return 0 }
     Film.start_session(w, move CMTime { value: 0, scale: CLIP_RATE, flags: VALID, epoch: 0 })
-    let c = Canvas.new(r, CLIP_PX)
+    let c = Canvas.new(r, CLIP_PX, anatomy.RADIUS)
     defer c.free()
     let s = Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: j.wave }
     let rate = CLIP_RATE.to_f64()

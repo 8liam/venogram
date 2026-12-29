@@ -1,0 +1,71 @@
+/// The app icon, drawn by the app's own renderer: the glass on a dark rounded square, with nothing written on it.
+namespace venogram
+
+/// CoreGraphics for what lies behind the glass. A path, a gradient and a colour space are freed as they come.
+pub extern service Paint {
+    fn rounded(move r: Rect, w: f64, h: f64, transform: u64) -> Obj = "CGPathCreateWithRoundedRect"
+    fn end_path(p: Obj) = "CGPathRelease"
+    fn add_path(c: Ctx, p: Obj) = "CGContextAddPath"
+    fn clip(c: Ctx) = "CGContextClip"
+    fn gradient(space: u64, @ptr colours: [f64], @ptr stops: [f64], n: u64) -> Obj = "CGGradientCreateWithColorComponents"
+    fn end_gradient(g: Obj) = "CGGradientRelease"
+    fn draw_gradient(c: Ctx, g: Obj, move from: Pt, move to: Pt, options: u32) = "CGContextDrawLinearGradient"
+}
+
+const ICON_SIDE: u64 = 1024
+/// The square and its corners as macOS wants them: 824 of 1024, radius 185.
+const SQUARE: f64 = 824.0
+const CORNER: f64 = 185.4
+/// Diameter of the glass as a part of the square.
+const GLASS_PART: f64 = 0.80
+/// From `#0B1A24` below to `#04070A` above, in red, green, blue and alpha.
+const SHADES: [f64; 8] = [0.043, 0.102, 0.141, 1.0, 0.016, 0.027, 0.039, 1.0]
+/// Radius of the glass in points. Next to a glass of this size the lines, the rim and the dots are big, because the
+/// icon must be clear at 32 pixels.
+const GLASS: f64 = 108.0
+const BONE_WIDE: f64 = 4.4
+const VEIN_WIDE: f64 = 6.0
+const HEART: f64 = 23.0
+const RIM: f64 = 3.0
+
+/// The heart, two bones and three veins. No app, no names.
+fn emblem() -> anatomy.Frame {
+    let f = anatomy.Frame.new()
+    let up = anatomy.Curve { x0: -4.0, y0: 20.0, bx: -8.0, by: 38.0, cx: -26.0, cy: 46.0, x1: -24.0, y1: 72.0 }
+    let down = anatomy.Curve { x0: -4.0, y0: -20.0, bx: 0.0, by: -38.0, cx: -30.0, cy: -46.0, x1: -24.0, y1: -72.0 }
+    for k in [up, down] { anatomy.link(mut f.links, k, anatomy.BONE, BONE_WIDE, 1.0, 0.0, 0.0, 0.2); anatomy.dot(mut f.dots, k.x1, k.y1, 8.0, anatomy.BONE, 1.0, 0.2, 0.0) }
+    for (x, y) in [(62.0f64, 52.0f64), (78.0, 0.0), (62.0, -52.0)] {
+        anatomy.link(mut f.links, anatomy.Curve { x0: 10.0, y0: y * 0.12, bx: 38.0, by: y * 0.12, cx: x - 34.0, cy: y, x1: x, y1: y }, anatomy.VEIN, VEIN_WIDE, 1.0, 0.0, 0.0, 0.5)
+        anatomy.dot(mut f.dots, x, y, 9.5, anatomy.SERVER, 1.0, 0.2, 0.0)
+    }
+    // The rim of the glass alone is too thin for the smallest sizes.
+    anatomy.plate(mut f.plates, .Ring, 0.0, 0.0, GLASS - RIM, GLASS - RIM, GLASS - RIM, RIM, anatomy.BONE, 0.42)
+    anatomy.plate(mut f.plates, .Tile, -6.0, 0.0, HEART, HEART, HEART * 0.45, 0.0, anatomy.BONE, 1.0)
+    f
+}
+
+/// Draws the icon into a PNG file of 1024 by 1024 pixels.
+pub fn draw_icon(r: Renderer, path: str) -> bool needs { Base, Ct, Desk, Mtl, Paint, Pic, Rt } {
+    let side = SQUARE * GLASS_PART * breadth(GLASS) / (2.0 * GLASS)
+    let c = Canvas.new(r, side.to_u64(), GLASS)
+    defer c.free()
+    c.draw(r, Scene { frame: emblem(), icon: .None, t: 0.0, wave: 0.0 }, [], 1.0, NOTHING)
+    let .Some(glass) = c.image() else { return false }
+    defer Base.cf_release(glass)
+    let space = Desk.rgb()
+    defer Desk.end_space(space)
+    let .Some(b) = Ct.bitmap(0, ICON_SIDE, ICON_SIDE, 8, ICON_SIDE * 4, space, BGRA_BITMAP) else { return false }
+    defer Ct.end_bitmap(b)
+    let (all, edge) = (ICON_SIDE.to_f64(), (ICON_SIDE.to_f64() - SQUARE) * 0.5)
+    let shape = Paint.rounded(move Rect { x: edge, y: edge, w: SQUARE, h: SQUARE }, CORNER, CORNER, 0)
+    Paint.add_path(b, shape)
+    Paint.clip(b)
+    Paint.end_path(shape)
+    let shade = Paint.gradient(space, SHADES, [0.0f64, 1.0], 2)
+    Paint.draw_gradient(b, shade, move Pt { x: 0.0, y: edge }, move Pt { x: 0.0, y: all - edge }, 0)
+    Paint.end_gradient(shade)
+    Desk.draw_image(b, move Rect { x: (all - side) * 0.5, y: (all - side) * 0.5, w: side, h: side }, glass)
+    let .Some(whole) = Pic.image_of(b) else { return false }
+    defer Base.cf_release(whole)
+    save_png(whole, path)
+}
