@@ -202,3 +202,4 @@ Arguments for checks, documented in the README's development section. They never
 | `--pick TAGS` | Chooses these entries of the menu, one a second |
 | `--folder DIR` | Saves clips there without a panel |
 | `--stall` | Stops the main thread for 20 s while the glass is open, to try the guard |
+| `--unplug` | With `--split`: one half goes away while the glass is open, and the notice of changed displays is posted |

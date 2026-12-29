@@ -49,7 +49,7 @@ Package {
             "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "path", "performActionForItemAtIndex:",
             "performSelector:withObject:afterDelay:inModes:", "pixelBufferPool", "postEvent:atStart:", "present", "removeMonitor:", "rename",
             "renderCommandEncoderWithDescriptor:", "renderPassDescriptor", "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "resourcePath",
-            "runModal", "runningApplicationWithProcessIdentifier:", "savePanel", "screens", "scrollingDeltaY", "sel_registerName", "sendEvent:",
+            "postNotificationName:object:", "runModal", "runningApplicationWithProcessIdentifier:", "savePanel", "screens", "scrollingDeltaY", "sel_registerName", "sendEvent:",
             "separatorItem", "setActivationPolicy:", "setAffineTransform:", "setAllowedContentTypes:", "setAutoenablesItems:", "setBackgroundColor:",
             "setBlendingEnabled:", "setClearColor:", "setCollectionBehavior:", "setColorspace:", "setContentsScale:",
             "setDestinationAlphaBlendFactor:", "setDestinationRGBBlendFactor:", "setDevice:", "setDirectoryURL:", "setDisableActions:",

@@ -100,6 +100,7 @@ pub extern service Kit {
     @objc("tag") fn tag(i: Obj) -> i64
     @objc("defaultCenter") fn center(c: Obj) -> Obj
     @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, s: Sel, name: Obj, from: Option<Obj>)
+    @objc("postNotificationName:object:") fn notify(c: Obj, name: Obj, from: Option<Obj>)
 }
 
 /// An autoreleased `NSString`.

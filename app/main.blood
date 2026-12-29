@@ -19,11 +19,13 @@ fn dump(opts: Options, table: str, w: Wires) -> bool needs { Os, std.Unsafe, std
 
 /// Time that a check may spend on writing its clip.
 const CLIP_WAIT: f64 = 60.0
-/// With `--stall` the main thread stops here while the glass is open, to try the guard. In seconds and microseconds.
-const STALL_AFTER: f64 = 2.0
+/// With `--stall` the main thread stops while the glass is open, to try the guard. With `--unplug` the displays change
+/// then. Both this long after the start, in seconds, and the stop in microseconds.
+const TROUBLE_AFTER: f64 = 2.0
 const STALL_FOR: u32 = 20_000_000
 /// Time left at the end of a check for the glass to shut.
 const SHUT_BEFORE: f64 = 0.35
+const SCREENS_CHANGED: str = "NSApplicationDidChangeScreenParametersNotification"
 const RUN_LOOP_MODE: str = "kCFRunLoopDefaultMode"
 const ANY_EVENT: u64 = std.u64.MAX
 /// `NSEventTypeFlagsChanged`. Our own windows get these directly, not through the monitor.
@@ -41,7 +43,7 @@ fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, 
     let _ = Rt.retain(past)
     let g = Glass.new(renderer, Overlay.new(target, mode, opts.fallback, opts.split), Sounds.new(resources, !opts.quiet), opts.pid, opts.reduced)
     g.overlay.rebuild(renderer)
-    Kit.observe(Kit.center(Kit.c_notes()), target, Rt.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), .None)
+    Kit.observe(Kit.center(Kit.c_notes()), target, Rt.sel(c"screens:"), ns(SCREENS_CHANGED), .None)
     let watching = watch_keys()
     g.stats.note("keys_watched=$watching")
     let end = if opts.seconds > 0.0 { start + opts.seconds } else { FOREVER }
@@ -55,6 +57,7 @@ fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, 
         g.draw(w)
         if opts.mode == Mode.Clip { end += CLIP_WAIT }
     }
+    let unplug = opts.unplug
     while true {
         let now = Os.now()
         s.tend(mut g, now, renderer, w)
@@ -89,7 +92,13 @@ fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, 
         let was = g.is_showing()
         g.advance(Os.now(), w)
         if g.is_showing() && (due || !was) { g.draw(w) }
-        if opts.stall && g.is_showing() && Os.now() - start > STALL_AFTER { let _ = Os.nap(STALL_FOR) }
+        let trouble = g.is_showing() && Os.now() - start > TROUBLE_AFTER
+        if opts.stall && trouble { let _ = Os.nap(STALL_FOR) }
+        if unplug && trouble {
+            unplug = false
+            g.overlay.lose_half()
+            Kit.notify(Kit.center(Kit.c_notes()), ns(SCREENS_CHANGED), .None)
+        }
         Rt.pool_pop(pool)
     }
     g.shut(w)

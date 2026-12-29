@@ -16,7 +16,7 @@ namespace venogram
     Clip, Icon,
 }
 
-pub struct Options { pub mode: Mode, pub log: str, pub out: str, pub seconds: f64, pub at: Pt, pub pid: i32, pub fallback: bool, pub split: bool, pub quiet: bool, pub stall: bool, pub reduced: bool, pub folder: str, pub presses: Vec<i64> }
+pub struct Options { pub mode: Mode, pub log: str, pub out: str, pub seconds: f64, pub at: Pt, pub pid: i32, pub fallback: bool, pub split: bool, pub quiet: bool, pub stall: bool, pub unplug: bool, pub reduced: bool, pub folder: str, pub presses: Vec<i64> }
 
 fn value(args: Vec<str>, flag: str, offset: u64) -> Option<str> {
     for i in 0..args.len() { if args[i] == flag && i + offset < args.len() { return .Some(args[i + offset].clone()) } }
@@ -34,6 +34,6 @@ pub fn Options.read(args: Vec<str>) -> Options {
         mode, out, log: value(args, "--log", 1) ?? "", seconds: number(args, "--seconds", 1)
         at: Pt { x: number(args, "--at", 1), y: number(args, "--at", 2) }, pid: number(args, "--pid", 1).to_i32()
         fallback: args.contains("--fallback"), split: args.contains("--split"), quiet: args.contains("--quiet")
-        stall: args.contains("--stall"), reduced: args.contains("--reduced"), folder: value(args, "--folder", 1) ?? "", presses: tags(value(args, "--pick", 1) ?? "")
+        stall: args.contains("--stall"), unplug: args.contains("--unplug"), reduced: args.contains("--reduced"), folder: value(args, "--folder", 1) ?? "", presses: tags(value(args, "--pick", 1) ?? "")
     }
 }

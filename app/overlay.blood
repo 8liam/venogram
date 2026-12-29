@@ -79,6 +79,9 @@ pub fn Overlay.new(target: Obj, mode: Obj, fallback: bool, split: bool) -> Overl
     Overlay { panes: [], sheet: Sheet.new(), target, mode, linked: .None, fallback, split, catching: false }
 }
 
+/// Ends `--split`, as if one of two displays was unplugged. Takes effect with the next `rebuild`.
+pub fn Overlay.lose_half(mut o: Overlay) { o.split = false }
+
 /// Makes a panel for every display as they are now, and drops the old ones.
 pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Audio, Back, Base, Ct, Keys, Kit, Os, Post, Rt, Win } {
     for i in 0..o.panes.len() {

@@ -5,7 +5,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); run=/tmp/venogram-run; shots=${SHOTS:-/tmp/venogram-shots}
 app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=; mute=--quiet; synthetic=
-all="orbit full reduced idle rest fallback split hold kill stuck life freeze clip menu welcome"
+all="orbit full reduced idle rest fallback split hold kill stuck leave life freeze clip menu welcome"
 [ $# -gt 0 ] || { echo "checks: $all"; exit 0; }
 mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
@@ -72,6 +72,14 @@ stuck)
     stage 12; start --seconds 11 --stall; sleep 0.8; "$press" down wait=6500 up >/dev/null & sleep 2; hidden=$(/tmp/venogram-stage/pointer); sleep 5
     say "stuck glass ends by itself" "$(kill -0 "$pid" 2>/dev/null && echo no || echo ok)" "($(cat "$run/err"))"; wait $! || true; kill $dog 2>/dev/null || true
     say "stuck gives the pointer back" "$([ "$hidden" = hidden ] && [ "$(/tmp/venogram-stage/pointer)" = visible ] && echo ok || echo no)" "($hidden, then $(/tmp/venogram-stage/pointer))" ;;
+leave)
+    # Under the open glass: the window it looks into closes, the process it looks into quits, a display goes away. It has to go on drawing, however busy the GPU is.
+    stage 20; start --at 500 420 --seconds 5; sleep 2.4; kill "$stage"; finish leave; grants leave
+    say "leave the window closes" "$(is "$(get frames) > 60 && \"$(sed -n 's/^last_under pid=\([0-9]*\).*/\1/p' "$run/log")\" != \"$stage\"")" "($(get frames) frames, then another window)"
+    stage 14; synthetic 0.3; start --at 500 420 --seconds 5 --pid $synthetic; sleep 2.2; kill -9 $synthetic; synthetic=; sleep 0.7; shot quit 200,360,600,600; exec 3>&-; finish leave
+    say "leave the app quits" "$(is "$(get frames) > 60")" "($(get frames) frames, see $shots/quit.png)"
+    start --seconds 6 --split --unplug; sleep 0.8; "$press" down wait=2200 up wait=500 down wait=700 up >/dev/null; finish leave
+    say "leave a display goes away" "$(is "$(get opens) == 2")$(grep -q '^displays= [^ ]* live' "$run/log" || echo no)" "(opened $(get opens) times, then one panel is left, pointer $(/tmp/venogram-stage/pointer))" ;;
 life)
     # A look at a process that opens a file and a connection meanwhile, filmed and laid out frame by frame.
     silence; synthetic 0.3; stage 12; mute=; rm -f "$shots/life.mov"; screencapture -x -v -V 9 -R200,360,600,600 "$shots/life.mov" & film=$!

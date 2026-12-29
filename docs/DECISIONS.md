@@ -153,3 +153,7 @@ Considered: measuring at any time. With all CPU cores busy the glass misses no f
 ## 38. Sound checks use silent files
 
 Considered: playing the tones. The same calls run with every sample at zero, so a check at night wakes nobody.
+
+## 39. The stage can be a small app of its own
+
+Considered: drawing invented data for the demo. With `live` the stage starts helpers, opens files and holds connections, so pictures and the demo show the real app reading real facts about a test app. `online` asks five public web servers for one small file a second, because only then do network names appear. Their addresses are the same worldwide, so a picture does not tell where it was taken. Nothing of this reaches the app that ships.
