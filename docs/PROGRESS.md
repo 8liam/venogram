@@ -11,6 +11,8 @@
 
 Phase 4, only after the final review passes: make a promo video with https://github.com/anomalyco/bloodshot. Film the real app, using synthetic windows and test processes so nothing personal appears. The video stays local or in the private repo, since the brief forbids public uploads.
 
+README and logo: launch a separate agent at the same moment as the implementer. It owns `README.md` and `docs/brand/` only, and the implementer does not edit them. Follow the format of https://github.com/anomalyco/blood (centred logo with light and dark versions, one-line pitch, link row, status warning, then sections). Draw an original, blood-themed logo; do not copy or adapt Blood's mark. Claim only what works at the time of writing. After the build passes review, run the agent again to update the README with real screenshots, measured numbers and limits, and keep it current after later changes.
+
 ## Working folder
 
 `ROOT=/Volumes/predator/t3-offload/scratch/2026-12-29-venogram-self-orchestrating-build-you-415eb3a6`
