@@ -1,9 +1,9 @@
 # Progress
 
 - Phase: 1, research
-- Last finished: environment check, Blood 0.0.26 installed and checksum matched
+- Last finished: private repo created early (https://github.com/8liam/venogram), visibility confirmed through `gh`
 - Running: researcher and data scout
-- Next: when both finish, read the research deliverables and apply the gate
+- Next: when both finish, read the research deliverables and apply the gate, check them for personal data, then commit them. That completes phase 2
 - Open problems: none
 
 ## Added by the human after launch
@@ -17,7 +17,7 @@ Phase 4, only after the final review passes: make a promo video with https://git
 - `$ROOT/BRIEF.md`: the original brief, word for word
 - `$ROOT/tools/blood`: pinned compiler, 0.0.26
 - `$ROOT/tools/blood-src`: matching source, tag v0.0.26, commit 5e39bf1df33b6f948a10ad29dc8060682bf0233d
-- `$ROOT/venogram`: becomes the repo
+- `$ROOT/venogram`: this repo
 
 ## Threads
 
