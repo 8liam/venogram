@@ -3,8 +3,6 @@ namespace venogram
 
 /// Room for two minutes of frames at 60 a second, so that measuring allocates nothing while the glass moves.
 const SAMPLES: u64 = 8192
-/// A longer gap between two frames means that the glass was shut in between.
-const PAUSE: f64 = 0.25
 
 pub struct Stats {
     gaps: Vec<f64>, work: Vec<f64>, look: Vec<f64>, slack: Vec<f64>
@@ -22,9 +20,10 @@ pub fn Stats.new() -> Stats needs { Os, Rt } {
 pub fn Stats.begin(mut s: Stats) needs { Os, Rt } { s.begun = Os.now(); s.cpu = cpu_seconds() }
 
 fn keep(mut v: Vec<f64>, x: f64) { if v.len() < SAMPLES { v.push(x) } }
-/// One frame: the time since the last one, the time it took, and what was left before the display needed it.
+/// One frame: the time since the last one or 0 for the first after opening, the time it took, and what was left before
+/// the display needed it.
 pub fn Stats.frame(mut s: Stats, gap: f64, work: f64, slack: f64) {
-    if gap > 0.0 && gap < PAUSE { keep(mut s.gaps, gap); keep(mut s.slack, slack) }
+    if gap > 0.0 { keep(mut s.gaps, gap); keep(mut s.slack, slack) }
     keep(mut s.work, work)
 }
 pub fn Stats.lookup(mut s: Stats, took: f64) { keep(mut s.look, took) }
@@ -42,12 +41,15 @@ pub fn Stats.report(s: Stats, hz: f64) -> str needs { Os, Rt } {
     let (took, cpu) = (Os.now() - s.begun, cpu_seconds() - s.cpu)
     let (gaps, work, look, slack) = (sorted(s.gaps), sorted(s.work), sorted(s.look), sorted(s.slack))
     let missed: u64 = 0
-    for g in gaps { if g > 1.5 / hz { missed += 1 } }
+    // Where in the run the display went without a frame, in seconds of drawing.
+    let (at, holes) = (0.0f64, "")
+    for g in s.gaps { at += g; if g > 1.5 / hz { missed += 1; holes.push(" ${std.f64.round(at * 10.0) / 10.0}") } }
     let late: u64 = 0
     for x in slack { if x < 0.0 { late += 1 } }
     let out = "frames=${s.work.len()} intervals=${gaps.len()} missed=$missed late=$late gap_ms_p50=${ms(gaps, 50)} gap_ms_max=${ms(gaps, 100)}\n"
     out.push("frame_ms_p50=${ms(work, 50)} frame_ms_p99=${ms(work, 99)} frame_ms_max=${ms(work, 100)} lookup_ms_p50=${ms(look, 50)} lookup_ms_p99=${ms(look, 99)} lookup_ms_max=${ms(look, 100)}\n")
     out.push("opens=${s.opens} cancelled=${s.cancelled} freezes=${s.freezes} wakes=${s.wakes} wakes_at_rest=${s.wakes_at_rest} seconds=${std.f64.round(took * 100.0) / 100.0} cpu_percent=${std.f64.round(cpu / took * 100000.0) / 1000.0}\n")
+    if missed > 0 { out.push("missed_at$holes\n") }
     out.push(s.lines)
     out
 }
