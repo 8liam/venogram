@@ -11,10 +11,13 @@ mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
 rm -rf "$app"; cp -R "$root/build/Venogram.app" "$run/"
 say() { if [ "$2" = ok ]; then echo "PASS $1 ${3:-}"; else echo "FAIL $1 ${3:-}"; bad=1; fi; }
-quiet() { i=0; until "$press" wait=0 >/dev/null; do sleep 2; i=$((i+1)); [ $i -lt 60 ] || { echo "SKIP the Mac is in use"; exit 2; }; done; }
+# How busy the GPU is, in percent. Another program that fills it makes every window late, ours too.
+gpu_load() { ioreg -r -d1 -c IOAccelerator | sed -n 's/.*"Device Utilization %"=\([0-9]*\).*/\1/p' | head -1; }
+quiet() { i=0; until "$press" wait=0 >/dev/null; do sleep 2; i=$((i+1)); [ $i -lt 60 ] || { echo "SKIP the Mac is in use"; exit 2; }; done
+    i=0; until [ "$(gpu_load)" -lt 60 ]; do sleep 2; i=$((i+1)); [ $i -lt 40 ] || { echo "SKIP another program fills the GPU"; exit 2; }; done; }
 stage() { open -g -n /tmp/venogram-stage/Stage.app --args "$1" solid; sleep 0.8; stage=$(pgrep -nx Stage); }
 # start ARGS...: opens the app with a log and a watchdog for that one process, which first notes where it is stuck.
-start() { rm -f "$run/log" "$run/err"; open -g -n --stderr "$run/err" "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 27; kill -0 "$pid" && sample "$pid" 1 -file "$shots/stuck.txt"; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; }
+start() { rm -f "$run/log" "$run/err"; open -g -n --stderr "$run/err" "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 27; kill -0 "$pid" && sample "$pid" 1 -file "$shots/stuck.txt"; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; ( while kill -0 "$pid"; do gpu_load; sleep 0.5; done ) >> "$run/gpu" 2>/dev/null & }
 finish() { i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 280 ]; do sleep 0.1; i=$((i+1)); done; kill $dog 2>/dev/null || true; wait $dog 2>/dev/null || true; [ -s "$run/log" ] || { say "$1 wrote a log" no; cat "$run/err"; return 1; }; }
 # synthetic SHARE: a process with files and loopback connections. A line on descriptor 3 makes it open more of both.
 synthetic() { rm -rf "$run/files" "$run/in"; mkfifo "$run/in"; "$root/scripts/synthetic-app.py" "$run/files" "$1" few < "$run/in" > /dev/null 2>&1 & synthetic=$!; exec 3> "$run/in"; while [ ! -e "$run/files/ready" ]; do sleep 0.1; done; }
@@ -33,7 +36,9 @@ grants() { say "$1 no permission held" "$(grep -q 'screen=false ax=false listen=
 settle() { defaults delete dev.venogram.app >/dev/null 2>&1 || true; [ "$1" = new ] || defaults write dev.venogram.app welcomed -bool YES; }
 trap 'settle new' EXIT
 
-for check in "$@"; do quiet; settle old; case $check in
+# A check that fails while another program fills the GPU says nothing about ours, so it is repeated, three times at most.
+crowded() { [ "$(sort -n "$run/gpu" | tail -1)" -ge 80 ]; }
+for check in "$@"; do for try in 1 2 3; do quiet; settle old; : > "$run/gpu"; before=$bad; case $check in
 orbit)
     stage 13; start --orbit --seconds 9.4; finish orbit; grants orbit
     say "orbit no missed interval" "$(is "$(get missed) == 0 && $(get intervals) > 500")" "($(get missed) of $(get intervals), longest $(get gap_ms_max) ms)"
@@ -112,5 +117,6 @@ kill)
     stage 12; start --seconds 9; sleep 1.5; "$press" down wait=2200 up >/dev/null & sleep 1.5; hidden=$(/tmp/venogram-stage/pointer); kill -9 "$pid"; wait $! 2>/dev/null || true; sleep 0.6
     say "kill the pointer was hidden and came back" "$([ "$hidden" = hidden ] && [ "$(/tmp/venogram-stage/pointer)" = visible ] && echo ok || echo no)" "($hidden, then $(/tmp/venogram-stage/pointer))" ;;
 *) echo "unknown check $check. Checks: $all"; exit 1 ;;
-esac; [ -z "$stage" ] || kill "$stage" 2>/dev/null || true; stage=; [ -z "$synthetic" ] || kill "$synthetic" 2>/dev/null || true; synthetic=; done
+esac; [ -z "$stage" ] || kill "$stage" 2>/dev/null || true; stage=; [ -z "$synthetic" ] || kill "$synthetic" 2>/dev/null || true; synthetic=
+[ $bad != "$before" ] && [ "$try" -lt 3 ] && crowded || break; bad=$before; echo "AGAIN $check: another program filled the GPU during that run"; done; done
 exit $bad

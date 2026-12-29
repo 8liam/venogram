@@ -187,18 +187,20 @@ pub fn Overlay.owns(o: Overlay, window: i64) -> bool { for p in o.panes { if p.n
 
 /// `MTLCommandBufferStatusScheduled`. Later states have higher numbers.
 const SCHEDULED: u64 = 3
-/// Microseconds between two looks at the state of a frame, and how many looks it gets.
+/// Microseconds between two looks at the state of a frame, and the seconds that it gets.
 const SCHEDULE_NAP: u32 = 40
-const SCHEDULE_LOOKS: u64 = 500
+const SCHEDULE_WAIT: f64 = 0.025
 
 /// A frame may be presented together with a move of its layer once Metal has scheduled it, which takes well under a
-/// millisecond. `waitUntilScheduled` has no limit, so this looks for itself. A frame that is late is left out.
+/// millisecond unless another program fills the GPU. `waitUntilScheduled` has no limit, so this looks for itself. A
+/// frame that is late is left out.
 fn is_scheduled(cb: Obj) -> bool needs { Os, Win } {
-    for _ in 0..SCHEDULE_LOOKS {
-        if Win.progress(cb) >= SCHEDULED { return true }
+    let end = Os.now() + SCHEDULE_WAIT
+    while Win.progress(cb) < SCHEDULED {
+        if Os.now() > end { return false }
         let _ = Os.nap(SCHEDULE_NAP)
     }
-    false
+    true
 }
 
 /// Draws the glass at `at`, `open` times its size, on every display that it touches.
