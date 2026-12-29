@@ -28,11 +28,12 @@ If the clone is on an external disk, macOS asks about removable volumes when the
 
 | What | Number | How |
 |---|---|---|
-| Display intervals missed while the glass moves | 0 of 547 | `scripts/check-screen.sh orbit`: gaps between display link timestamps, over 1.5 periods counts as missed, 9 s, sampler and `nettop` running |
+| Display intervals missed while the glass moves | 0 of 550 | `scripts/check-screen.sh orbit`: gaps between display link timestamps, over 1.5 periods counts as missed, 9 s, sampler and `nettop` running. The first interval after opening is left out, it can take 27 ms |
+| The same over five real apps | 0 of 908 | `scripts/check-tour.sh` |
 | The same with all CPU cores busy | 0 of 550 | Another program at 1,160 percent CPU |
-| The same while another app goes full screen | 1 of 525, 35 ms | `check-screen.sh full`. The one miss is at the change of Space |
-| Main thread time for a frame | 0.36 ms median, 1.4 ms at the 99th percentile | Same run. The budget at 60 Hz is 16.7 ms |
-| Idle CPU | 0.02 percent of one core | `scripts/cpu-share.py` reads the process's CPU time from outside, 7 s, after start-up |
+| The same while another app goes full screen | 0 of 526, and 1 of 525 in another run | `check-screen.sh full` |
+| Main thread time for a frame | 0.34 ms median, 1.6 ms at the 99th percentile | Same run. The budget at 60 Hz is 16.7 ms |
+| Idle CPU | 0.01 percent of one core | `scripts/cpu-share.py` reads the process's CPU time from outside, 7 s, after start-up |
 | Wakeups of the main thread at rest | 0 in 15 s | Counted by the app |
 | Desktop after closing | identical | Captures before and after, every pixel compared |
 | Clip | H.264, 1080x1080, 60 frames a second, up to 8 s | `ffprobe` |

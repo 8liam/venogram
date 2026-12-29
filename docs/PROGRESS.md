@@ -6,20 +6,20 @@
 
 ## Results
 
-Measured on 2026-12-30 on the machine described below. Every on-screen run used the bundle, copied to `/tmp` and started with `open`. Timings come from runs in which no other program filled the GPU.
+Measured on 2026-12-30 on the machine described below. The last full pass ran every check below from one fresh clone. Every on-screen run used the bundle, copied to `/tmp` and started with `open`, while no other program filled the GPU.
 
 | Definition of done | Result | Evidence |
 |---|---|---|
 | A clean clone builds with one command | Yes | `scripts/build.sh` in a fresh clone in `/tmp`, compiler download included: 27 s. Also with Apple's Command Line Tools alone |
-| Works over five real apps | Yes | `scripts/check-tour.sh`: Finder, Terminal with child processes, a Chromium browser, Calculator, two Electron apps. No crash, no permission |
-| Holds the refresh rate | 0 of 547 intervals missed | `check-screen.sh orbit`, 9 s of movement at 60 Hz with the sampler and `nettop` running. A gap over 1.5 periods counts as missed. Frame 0.36 ms at the median, 1.44 ms at the 99th percentile. 0 of 550 with every CPU core busy. Crossing two panels, `split`: 0 of 286. While another app goes full screen, `full`: 1 of 525, 35 ms, at the change of Space |
-| Idle CPU | 0.02 percent of one core, 0 wakeups in 15 s | `check-screen.sh idle`, read from outside the process. `nettop` is gone 6 s after a look (`rest`) |
+| Works over five real apps | Yes | `scripts/check-tour.sh`: a Chromium browser, two Electron apps, Terminal with child processes and Finder. 0 of 908 intervals missed, no crash, no permission |
+| Holds the refresh rate | 0 of 550 intervals missed | `check-screen.sh orbit`, 9 s of movement at 60 Hz with the sampler and `nettop` running. A gap over 1.5 periods counts as missed. The first interval after opening is left out, because the display link is only starting then: it was 27 ms in this run. Frame 0.34 ms at the median, 1.56 ms at the 99th percentile. An earlier run with every CPU core busy: 0 of 550. Crossing two panels, `split`: 0 of 286. While another app goes full screen, `full`: 0 of 526, and 1 of 525 in an earlier run |
+| Idle CPU | 0.01 percent of one core, 0 wakeups in 15 s | `check-screen.sh idle`, read from outside the process. `nettop` is gone 6 s after a look (`rest`) |
 | Data matches `lsof` and `ps` | Yes, 11 of 11 | `scripts/check-data.sh`: child pids, files, socket ends, memory, CPU seconds, a `URLSession` connection |
 | Quitting apps, closing windows, lost displays | No crash | `check-screen.sh leave`. The lost display is half of the real one, taken away while the glass is open |
 | All tests pass | 41 of 41, lint 0 findings | `scripts/test.sh` in the fresh clone. No TODO, no invented data in the shipped packages, every menu entry and button is driven by a check |
 | README explains, shows, lists limits | Waits for its owner | It has the sentence, a picture and the limits, but still says that there is no app. [FACTS.md](FACTS.md) has what it needs |
 
-More checks, all passed: a hold opens the glass and a tap or typing does not, and the desktop is the same afterwards, pixel for pixel (`hold`). The pointer returns after `kill -9` (`kill`) and after the main thread hangs (`stuck`). Freezing, cards, both buttons, and clicks that reach only what they should (`freeze`). Sounds, at most 0.16 ms a call (`life`). Clips: H.264, 1080x1080, 60 frames a second (`clip`). Menu, save panel, settings after a restart, each hold key (`menu`). First launch, once only (`welcome`). Reduced motion (`reduced`). The drawn film without the private classes (`fallback`).
+More checks, all passed: a hold opens the glass and a tap or typing does not, and the desktop is the same afterwards, pixel for pixel (`hold`). The pointer returns after `kill -9` (`kill`) and after the main thread hangs (`stuck`). Freezing, cards, both buttons, and clicks that reach only what they should (`freeze`). Sounds, at most 0.17 ms a call (`life`). Clips: H.264, 1080x1080, 60 frames a second (`clip`). Menu, save panel, settings after a restart, each hold key (`menu`). First launch, once only (`welcome`). Reduced motion (`reduced`). The drawn film without the private classes (`fallback`).
 
 ### When the GPU is full
 

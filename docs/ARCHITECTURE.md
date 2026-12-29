@@ -117,7 +117,7 @@ The main thread never waits on a channel, except to tell the guard that the glas
 
 `waitUntilScheduled` has no limit, so step 5 reads the buffer's `status` instead, for 25 ms at most. When another program fills the GPU a frame can take longer than that, and it is left out.
 
-The budget on this Mac is 16.7 ms. The app uses 0.36 ms at the median and 1.4 ms at the 99th percentile. Keep the 99th under 4 ms, which also fits 120 Hz.
+The budget on this Mac is 16.7 ms. The app uses 0.34 ms at the median and 1.6 ms at the 99th percentile. Keep the 99th under 4 ms, which also fits 120 Hz.
 
 No allocation storms: arrays have fixed capacity and are cleared, not rebuilt. Label strings are made when a value changes, not each frame. Core Foundation temporaries go in one autorelease pool per pass of the loop. Strings used as keys or modes are made once and retained.
 
