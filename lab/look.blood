@@ -30,11 +30,9 @@ fn snapshot(later: bool) -> model.Snapshot {
 }
 
 /// The picture `seconds` after the glass opened. A file and a server arrive at 1.2.
-pub fn look(path: str, seconds: f64) -> bool needs { venogram.Kit, venogram.Rt, venogram.Os, venogram.Mtl, venogram.Ct, venogram.Desk, venogram.Pic } {
+pub fn look(path: str, seconds: f64) -> bool needs { venogram.Base, venogram.Ct, venogram.Desk, venogram.Mtl, venogram.Os, venogram.Pic, venogram.Rt } {
     let .Some(r) = venogram.Renderer.new() else { return false }
     let canvas = venogram.Canvas.new(r, PICTURE)
-    let icons = venogram.Icons.new()
-    icons.add(r.dev, ICON_PID)
     let a = anatomy.Anatomy.new()
     a.open(.App { pid: ICON_PID, title: "Sample Editor" }, false)
     a.say("Synthetic data")
@@ -46,7 +44,7 @@ pub fn look(path: str, seconds: f64) -> bool needs { venogram.Kit, venogram.Rt, 
         t += 1.0 / 60.0
         if t > 1.2 && !added { added = true; a.take(snapshot(true)) }
     }
-    let s = venogram.Scene { frame: anatomy.Frame.new(), icon: icons.get(ICON_PID), t: a.beatclock, wave: 1.0 }
+    let s = venogram.Scene { frame: anatomy.Frame.new(), icon: .Some(venogram.icon_of(r.dev, ICON_PID)), t: a.beatclock, wave: 1.0 }
     a.frame(mut s.frame)
     canvas.draw(r, s, a.labels, anatomy.opening(t + 0.012), venogram.BACKDROP)
     match canvas.image() { .Some(i) => venogram.save_png(i, path), .None => false }

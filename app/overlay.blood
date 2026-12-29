@@ -80,7 +80,7 @@ pub fn Overlay.new(target: Obj, mode: Obj, fallback: bool, split: bool) -> Overl
 }
 
 /// Makes a panel for every display as they are now, and drops the old ones.
-pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Win, Back, Kit, Rt, Ct } {
+pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Back, Base, Ct, Kit, Rt, Win } {
     for i in 0..o.panes.len() {
         Win.invalidate(o.panes[i].link)
         Rt.release(o.panes[i].link)
@@ -93,8 +93,8 @@ pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Win, Back, Kit, Rt, 
     o.panes.clear()
     o.linked = .None
     let screens = Win.screens(Win.c_screen())
-    for i in 0..Kit.count(screens) {
-        let s = Kit.item(screens, i)
+    for i in 0..Base.count(screens) {
+        let s = Base.item(screens, i)
         let f = Win.frame(s)
         if o.split {
             o.panes.push(o.pane(r, s, Rect { x: f.x, y: f.y, w: f.w * 0.5, h: f.h }))
@@ -103,9 +103,9 @@ pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Win, Back, Kit, Rt, 
     }
 }
 
-fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { Win, Back, Kit, Rt, Ct } {
+fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { Back, Base, Ct, Kit, Rt, Win } {
     let scale = Win.backing_scale(screen)
-    let win = Win.init_window(Kit.alloc(Win.c_panel()), move Rect { x: f.x, y: f.y, w: f.w, h: f.h }, PANEL_STYLE, BUFFERED, false)
+    let win = Win.init_window(Base.alloc(Win.c_panel()), move Rect { x: f.x, y: f.y, w: f.w, h: f.h }, PANEL_STYLE, BUFFERED, false)
     Win.set_opaque(win, false)
     Win.set_bg(win, Win.clear_color(Win.c_color()))
     Win.set_shadow(win, false)
@@ -116,16 +116,16 @@ fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { W
     Win.set_behavior(win, EVERYWHERE)
     let root = Win.content_view(win)
     Win.set_wants_layer(root, true)
-    let lens = Kit.new(Win.c_layer())
+    let lens = Base.new(Win.c_layer())
     Win.set_frame(lens, move Rect { x: 0.0, y: 0.0, w: SIZE, h: SIZE })
     let live = false
     if !o.fallback { if backdrop(scale) is .Some(b) { Win.add_sublayer(lens, b); live = true } }
-    let metal = Kit.new(Win.c_metal_layer())
+    let metal = Base.new(Win.c_metal_layer())
     Win.set_device(metal, r.dev)
     Win.set_format(metal, BGRA8)
     let space = Win.colorspace(ns("kCGColorSpaceSRGB"))
     Win.set_colorspace(metal, space)
-    if space is .Some(c) { Kit.cf_release(c) }
+    if space is .Some(c) { Base.cf_release(c) }
     Win.set_opaque(metal, false)
     Win.set_frame(metal, move Rect { x: 0.0, y: 0.0, w: SIZE, h: SIZE })
     Win.set_contents_scale(metal, scale)
@@ -179,7 +179,7 @@ pub fn Overlay.catch_mouse(mut o: Overlay, on: bool) needs { Win } {
 }
 
 /// Draws the glass at `at`, `open` times its size, on every display that it touches.
-pub fn Overlay.show(mut o: Overlay, r: Renderer, at: Pt, open: f64, s: Scene, labels: Vec<anatomy.Text>) needs { Win, Mtl, Ct, Kit, Rt } {
+pub fn Overlay.show(mut o: Overlay, r: Renderer, at: Pt, open: f64, s: Scene, labels: Vec<anatomy.Text>) needs { Base, Ct, Mtl, Rt, Win } {
     if o.panes.is_empty() { return }
     let here = o.pane_at(at)
     let reach = SIZE * 0.5

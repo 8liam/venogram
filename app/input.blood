@@ -1,28 +1,13 @@
 /// What the glass asks of the desktop: is the hold key down, and which window is under the pointer.
 namespace venogram
 
-pub extern service Desk {
+/// The keyboard, the pointer and window positions, asked on the main thread.
+pub extern service Keys {
     @objc_class("NSWindow") fn c_window() -> Obj
-    @objc_class("NSRunningApplication") fn c_running() -> Obj
-    @objc_class("NSWorkspace") fn c_workspace() -> Obj
     @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") fn window_at(c: Obj, move p: Pt, below: i64) -> i64
-    @objc("objectForKey:") fn field(d: Obj, k: Obj) -> Option<Obj>
-    @objc("longLongValue") fn whole(n: Obj) -> i64
     @objc("addGlobalMonitorForEventsMatchingMask:handler:") fn monitor(c: Obj, mask: u64, b: objc.ObjcBlock<fn(u64) -> ()>) -> Option<Obj>
     @objc("removeMonitor:") fn end_monitor(c: Obj, m: Obj)
     @objc_block("repeatable") fn handler(f: (u64) -> ()) -> objc.ObjcBlock<fn(u64) -> ()>
-    @objc("runningApplicationWithProcessIdentifier:") fn running(c: Obj, pid: i32) -> Option<Obj>
-    @objc("localizedName") fn localized_name(a: Obj) -> Option<Obj>
-    @objc("icon") fn icon(a: Obj) -> Option<Obj>
-    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
-    @objc("iconForFile:") fn icon_of_file(w: Obj, path: Obj) -> Obj
-    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(w: Obj) -> bool
-    @objc("CGImageForProposedRect:context:hints:") fn cg_image(i: Obj, mut r: Rect, ctx: Option<Obj>, hints: Option<Obj>) -> Option<Obj>
-    fn window_info(opts: u32, wid: u32) -> Option<Obj> = "CGWindowListCopyWindowInfo"
-    fn rect_of(d: Obj, mut r: Rect) -> bool = "CGRectMakeWithDictionaryRepresentation"
-    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
-    fn end_space(s: u64) = "CGColorSpaceRelease"
-    fn draw_image(c: Ctx, move r: Rect, img: Obj) = "CGContextDrawImage"
     fn flags(state: i32) -> u64 = "CGEventSourceFlagsState"
     fn counter(state: i32, ty: u32) -> u32 = "CGEventSourceCounterForEventType"
 }
@@ -40,131 +25,68 @@ const SESSION: i32 = 0
 const KEY_DOWN: u32 = 10
 
 /// The key is down and no other modifier is.
-pub fn HoldKey.alone(k: HoldKey) -> bool needs { Desk } { Desk.flags(SESSION) & MODIFIERS == k.bits() }
+pub fn HoldKey.alone(k: HoldKey) -> bool needs { Keys } { Keys.flags(SESSION) & MODIFIERS == k.bits() }
 /// The key is down, whatever else is.
-pub fn HoldKey.down(k: HoldKey) -> bool needs { Desk } { Desk.flags(SESSION) & k.bits() == k.bits() }
+pub fn HoldKey.down(k: HoldKey) -> bool needs { Keys } { Keys.flags(SESSION) & k.bits() == k.bits() }
 /// Counts keys typed since the Mac started. It tells that a key was typed, not which.
-pub fn typed() -> u32 needs { Desk } { Desk.counter(SESSION, KEY_DOWN) }
+pub fn typed() -> u32 needs { Keys } { Keys.counter(SESSION, KEY_DOWN) }
 
 /// `NSEventMaskFlagsChanged`, and left and right mouse down.
 const MASK_FLAGS: u64 = 1 << 12
 const MASK_CLICKS: u64 = 1 << 1 | 1 << 3
 
 /// Wakes the event loop when a modifier key changes in any app. The loop then reads the key state itself.
-pub fn watch_keys() -> bool needs { Desk, Kit, Os, objc.BlockSys, objc.BlockRuntime } {
-    let b = Desk.handler() { _event => wake(.Keys) }
-    let ok = Desk.monitor(Kit.c_event(), MASK_FLAGS, b).is_some()
+pub fn watch_keys() -> bool needs { Keys, Os, Post, objc.BlockRuntime, objc.BlockSys } {
+    let b = Keys.handler() { _event => wake(.Keys) }
+    let ok = Keys.monitor(Post.c_event(), MASK_FLAGS, b).is_some()
     // AppKit keeps its own copy of the block.
     objc.block_release(move b)
     ok
 }
 /// Wakes the event loop for clicks in other apps, until `end_watch`.
-pub fn watch_clicks() -> Option<Obj> needs { Desk, Kit, Os, Rt, objc.BlockSys, objc.BlockRuntime } {
-    let b = Desk.handler() { _event => wake(.Click) }
-    let m = Desk.monitor(Kit.c_event(), MASK_CLICKS, b)
+pub fn watch_clicks() -> Option<Obj> needs { Keys, Os, Post, Rt, objc.BlockRuntime, objc.BlockSys } {
+    let b = Keys.handler() { _event => wake(.Click) }
+    let m = Keys.monitor(Post.c_event(), MASK_CLICKS, b)
     objc.block_release(move b)
     if m is .Some(o) { let _ = Rt.retain(o) }
     m
 }
-pub fn end_watch(m: Obj) needs { Desk, Kit, Rt } { Desk.end_monitor(Kit.c_event(), m); Rt.release(m) }
+pub fn end_watch(m: Obj) needs { Keys, Post, Rt } { Keys.end_monitor(Post.c_event(), m); Rt.release(m) }
 
 pub fn reduced_motion() -> bool needs { Desk } { Desk.reduce_motion(Desk.workspace(Desk.c_workspace())) }
 
-/// The window under a point. `pid` is 0 when there is none worth looking into.
-@derive(Copy) pub struct Under { pub pid: i32, pub layer: i64 }
-
-/// The system's own drawing: the menu bar and the pointer. Its window list has this owner name on every Mac.
-const WINDOW_SERVER: str = "Window Server"
-/// `kCGWindowListOptionIncludingWindow`, `...OnScreenOnly` and `...ExcludeDesktopElements`.
-const ONE_WINDOW: u32 = 8
-const ON_SCREEN: u32 = 1 | 16
-
-/// Keys of the window dictionaries, made once.
-@derive(Copy) pub struct Fields { pid: Obj, layer: Obj, owner: Obj, bounds: Obj }
-pub fn Fields.new() -> Fields needs { Kit, Rt } { Fields { pid: kept("kCGWindowOwnerPID"), layer: kept("kCGWindowLayer"), owner: kept("kCGWindowOwnerName"), bounds: kept("kCGWindowBounds") } }
-
-fn whole(d: Obj, key: Obj) -> i64 needs { Desk } { match Desk.field(d, key) { .Some(n) => Desk.whole(n), .None => -1 } }
-
-/// Number of the window below panel `own` at `p`, in AppKit screen points, or 0.
-pub fn window_at(p: Pt, own: i64) -> i64 needs { Desk } { std.num.max(0, Desk.window_at(Desk.c_window(), move Pt { x: p.x, y: p.y }, own)) }
-
-/// Who owns window `n`. Reads no title, so it needs no permission.
-pub fn owner(k: Fields, n: i64, me: i32) -> Under needs { Desk, Kit } {
-    let none = Under { pid: 0, layer: 0 }
-    if n == 0 { return none }
-    // The window may have closed since the last call. That is a normal answer.
-    let .Some(list) = Desk.window_info(ONE_WINDOW, n.to_u32()) else { return none }
-    defer Kit.cf_release(list)
-    if Kit.count(list) == 0 { return none }
-    let d = Kit.item(list, 0)
-    let (pid, layer) = (whole(d, k.pid).to_i32(), whole(d, k.layer))
-    // Below 0 is the desktop.
-    if layer < 0 || pid == me || pid <= 0 || text_of(Desk.field(d, k.owner)) == WINDOW_SERVER { return Under { pid: 0, layer } }
-    Under { pid, layer }
-}
-
-/// The name that the Dock shows for a process, or an empty string for one that is no app.
-pub fn app_name(pid: i32) -> str needs { Desk, Kit } {
-    match Desk.running(Desk.c_running(), pid) { .Some(a) => text_of(Desk.localized_name(a)), .None => "" }
-}
+/// Number of the window below panel `own` at `p`, in AppKit screen points, or 0. This one is quick.
+pub fn window_at(p: Pt, own: i64) -> i64 needs { Keys } { std.num.max(0, Keys.window_at(Keys.c_window(), move Pt { x: p.x, y: p.y }, own)) }
 
 /// A window for `--tour`.
 @derive(Copy) pub struct Stop { pub at: Pt, pub pid: i32 }
 /// Smallest side of a window that is worth a visit.
-const STOP_SIDE: f64 = 240.0
+const STOP_SIDE: f64 = 160.0
 /// The middle may be covered by another window, so a few more places are tried, as parts of its width and height.
 const SPOTS: [(f64, f64); 9] = [(0.5, 0.5), (0.25, 0.5), (0.75, 0.5), (0.5, 0.2), (0.5, 0.8), (0.1, 0.1), (0.9, 0.9), (0.1, 0.9), (0.9, 0.1)]
+/// `kCGWindowListOptionOnScreenOnly` and `...ExcludeDesktopElements`.
+const ON_SCREEN: u32 = 1 | 16
 /// The middles of up to `most` windows of different apps, front to back. `height` is that of the first display, because
 /// window bounds count down from its upper edge.
-pub fn stops(k: Fields, height: f64, own: i64, me: i32, most: u64) -> Vec<Stop> needs { Desk, Kit } {
+pub fn stops(k: Fields, height: f64, own: i64, most: u64) -> Vec<Stop> needs { Base, Desk, Keys } {
     let out: Vec<Stop> = []
     let .Some(list) = Desk.window_info(ON_SCREEN, 0) else { return out }
-    defer Kit.cf_release(list)
-    for i in 0..Kit.count(list) {
-        let d = Kit.item(list, i)
+    defer Base.cf_release(list)
+    for i in 0..Base.count(list) {
+        let d = Base.item(list, i)
         let pid = whole(d, k.pid).to_i32()
         let r = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
         if Desk.field(d, k.bounds) is .Some(b) { let _ = Desk.rect_of(b, mut r) }
-        if r.w < STOP_SIDE || r.h < STOP_SIDE || out.len() == most { continue }
+        // Ordinary windows only: layer 0.
+        if whole(d, k.layer) != 0 || std.num.min(r.w, r.h) < STOP_SIDE || out.len() == most { continue }
+        let known = false
+        for s in out { if s.pid == pid { known = true } }
         for (fx, fy) in SPOTS {
             let at = Pt { x: r.x + r.w * fx, y: height - r.y - r.h * fy }
-            let known = false
-            for s in out { if s.pid == pid { known = true } }
-            if !known && owner(k, window_at(at, own), me).pid == pid { out.push(Stop { at, pid }) }
+            if !known && window_at(at, own) == whole(d, k.number) { out.push(Stop { at, pid }); known = true }
         }
     }
     out
-}
-
-/// Icons of the apps seen, as textures. A clip may still use one after its app has quit.
-pub struct Icons { list: Vec<(i32, Obj)>, px: u64 }
-const MOST_ICONS: u64 = 48
-/// Its icon is the one that macOS gives to any program without its own.
-const PLAIN_PROGRAM: str = "/bin/ls"
-/// Twice the size of the heart, for displays with two pixels a point.
-const ICON_PX: u64 = 128
-/// Premultiplied, blue first, 32 bits little endian: the byte order of the texture.
-const BGRA_BITMAP: u32 = 8194
-
-pub fn Icons.new() -> Icons { Icons { list: [], px: ICON_PX } }
-pub fn Icons.get(i: Icons, pid: i32) -> Option<Obj> { for (p, t) in i.list { if p == pid { return .Some(t) } }; .None }
-/// Makes the texture for `pid` unless it is there.
-pub fn Icons.add(mut i: Icons, dev: Obj, pid: i32) needs { Desk, Kit, Ct, Rt } {
-    if pid == 0 || i.get(pid).is_some() { return }
-    if i.list.len() == MOST_ICONS { Rt.release(i.list[0].1); let _ = i.list.remove(0) ?? (0, i.list[0].1) }
-    let own: Option<Obj> = match Desk.running(Desk.c_running(), pid) { .Some(a) => Desk.icon(a), .None => .None }
-    let image = own ?? Desk.icon_of_file(Desk.workspace(Desk.c_workspace()), ns(PLAIN_PROGRAM))
-    let px = i.px
-    let tex = Ct.new_texture(dev, Ct.tex_desc(Ct.c_texdesc(), BGRA8, px, px, false))
-    let r = Rect { x: 0.0, y: 0.0, w: px.to_f64(), h: px.to_f64() }
-    let space = Desk.rgb()
-    if Ct.bitmap(0, px, px, 8, px * 4, space, BGRA_BITMAP) is .Some(c) {
-        if Desk.cg_image(image, mut r, .None, .None) is .Some(img) { Desk.draw_image(c, move Rect { x: 0.0, y: 0.0, w: px.to_f64(), h: px.to_f64() }, img) }
-        if Ct.bitmap_data(c) is .Some(p) { Ct.upload(tex, move Region { x: 0, y: 0, z: 0, w: px, h: px, d: 1 }, 0, p, px * 4) }
-        Ct.end_bitmap(c)
-    }
-    Desk.end_space(space)
-    i.list.push((pid, tex))
 }
 
 pub extern service Point {
@@ -178,13 +100,13 @@ pub extern service Point {
 /// Hides the pointer. Only the active app may do that unless its connection to WindowServer says otherwise, and saying
 /// so takes two private functions. Without them the pointer stays visible. macOS shows it again when we die.
 pub struct Cursor { hidden: bool, allowed: bool }
-pub fn Cursor.new() -> Cursor needs { Point, Kit, Rt, std.Unsafe } {
+pub fn Cursor.new() -> Cursor needs { Base, Point, Rt, std.Unsafe } {
     let (connection, set) = (Rt.find(ANYWHERE, c"_CGSDefaultConnection"), Rt.find(ANYWHERE, c"CGSSetConnectionProperty"))
     if connection == 0 || set == 0 { return Cursor { hidden: false, allowed: false } }
     let c = Point.call_connection(connection)
     Cursor { hidden: false, allowed: Point.call_set_property(set, c, c, ns("SetsCursorInBackground"), yes()) == 0 }
 }
-pub fn Cursor.hide(mut c: Cursor, on: bool) needs { Point } {
+pub fn Cursor.hide(mut c: Cursor, on: bool) needs { Base, Ct, Mtl, Point, Rt, Win } {
     if c.hidden == on || !c.allowed { return }
     c.hidden = on
     let _ = if on { Point.hide(Point.display()) } else { Point.show(Point.display()) }

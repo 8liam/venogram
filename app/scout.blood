@@ -1,0 +1,102 @@
+/// Finds out who owns a window, what that app is called and how its icon looks. WindowServer and the icon services can
+/// take many milliseconds to answer, so while the glass is open a worker asks them and the main thread never waits.
+namespace venogram
+
+/// Window owners, running apps and their icons. All safe on any thread.
+pub shareable extern service Desk {
+    @objc_class("NSRunningApplication") fn c_running() -> Obj
+    @objc_class("NSWorkspace") fn c_workspace() -> Obj
+    @objc("objectForKey:") fn field(d: Obj, k: Obj) -> Option<Obj>
+    @objc("longLongValue") fn whole(n: Obj) -> i64
+    @objc("runningApplicationWithProcessIdentifier:") fn running(c: Obj, pid: i32) -> Option<Obj>
+    @objc("localizedName") fn localized_name(a: Obj) -> Option<Obj>
+    @objc("icon") fn icon(a: Obj) -> Option<Obj>
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("iconForFile:") fn icon_of_file(w: Obj, path: Obj) -> Obj
+    @objc("accessibilityDisplayShouldReduceMotion") fn reduce_motion(w: Obj) -> bool
+    @objc("CGImageForProposedRect:context:hints:") fn cg_image(i: Obj, mut r: Rect, ctx: Option<Obj>, hints: Option<Obj>) -> Option<Obj>
+    fn window_info(opts: u32, wid: u32) -> Option<Obj> = "CGWindowListCopyWindowInfo"
+    fn rect_of(d: Obj, mut r: Rect) -> bool = "CGRectMakeWithDictionaryRepresentation"
+    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn end_space(s: u64) = "CGColorSpaceRelease"
+    fn draw_image(c: Ctx, move r: Rect, img: Obj) = "CGContextDrawImage"
+}
+
+/// `pid` is 0 when there is no window worth looking into: the desktop, the menu bar, or our own.
+@derive(Copy) pub struct Owner { pub window: i64, pub pid: i32, pub layer: i64 }
+/// A question: who owns this window? Name and icon come along unless the owner is `known`.
+@derive(Copy) pub struct Ask { pub window: i64, pub known: i32 }
+/// The answer. Whoever takes it owns one reference to `icon`.
+pub struct Found { pub owner: Owner, pub name: str, pub icon: Option<Obj> }
+
+/// The system's own drawing: the menu bar and the pointer. Its window list has this owner name on every Mac.
+const WINDOW_SERVER: str = "Window Server"
+/// `kCGWindowListOptionIncludingWindow`.
+const ONE_WINDOW: u32 = 8
+
+/// Keys of the window dictionaries, made once.
+@derive(Copy) pub struct Fields { pid: Obj, layer: Obj, owner: Obj, bounds: Obj, number: Obj }
+pub fn Fields.new() -> Fields needs { Base, Rt } { Fields { pid: kept("kCGWindowOwnerPID"), layer: kept("kCGWindowLayer"), owner: kept("kCGWindowOwnerName"), bounds: kept("kCGWindowBounds"), number: kept("kCGWindowNumber") } }
+
+fn whole(d: Obj, key: Obj) -> i64 needs { Desk } { match Desk.field(d, key) { .Some(n) => Desk.whole(n), .None => -1 } }
+
+/// Answers one question on this thread. Reads no window title, so it needs no permission.
+pub fn find(k: Fields, a: Ask, me: i32, dev: Obj) -> Found needs { Base, Ct, Desk } {
+    let none = Found { owner: Owner { window: a.window, pid: 0, layer: 0 }, name: "", icon: .None }
+    if a.window <= 0 { return none }
+    // The window may have closed since the question. That is a normal answer.
+    let .Some(list) = Desk.window_info(ONE_WINDOW, a.window.to_u32()) else { return none }
+    defer Base.cf_release(list)
+    if Base.count(list) == 0 { return none }
+    let d = Base.item(list, 0)
+    let o = Owner { window: a.window, pid: whole(d, k.pid).to_i32(), layer: whole(d, k.layer) }
+    let name = text_of(Desk.field(d, k.owner))
+    // Below 0 is the desktop.
+    if o.layer < 0 || o.pid == me || o.pid <= 0 || name == WINDOW_SERVER { none.owner.layer = o.layer; return none }
+    if o.pid == a.known { return Found { owner: o, name: "", icon: .None } }
+    let own = app_name(o.pid)
+    Found { owner: o, name: if own.is_empty() { move name } else { move own }, icon: .Some(icon_of(dev, o.pid)) }
+}
+
+/// The name that the Dock shows for a process, or an empty string for one that is no app.
+pub fn app_name(pid: i32) -> str needs { Base, Desk } {
+    match Desk.running(Desk.c_running(), pid) { .Some(a) => text_of(Desk.localized_name(a)), .None => "" }
+}
+
+/// Answers questions until the channel closes. Only the newest question counts.
+pub fn scout(asks: std.sync.Channel<Ask>, out: std.sync.Sink<Found>, dev: Obj) needs { Base, Ct, Desk, Rt } {
+    let k = Fields.new()
+    let me = std.os.current_pid().to_i32()
+    loop {
+        let a = asks.recv() ?? { return }
+        while asks.try_recv() is .Ok(newer) { a = newer }
+        let pool = Rt.pool_push()
+        if out.try_send(find(k, a, me, dev)) is .Err(.Full { item }) { drop_icon(item) }
+        Rt.pool_pop(pool)
+    }
+}
+pub fn drop_icon(f: Found) needs { Rt } { if f.icon is .Some(i) { Rt.release(i) } }
+
+/// Its icon is the one that macOS gives to any program without its own.
+const PLAIN_PROGRAM: str = "/bin/ls"
+/// Twice the size of the heart, for displays with two pixels a point.
+const ICON_PX: u64 = 128
+/// Premultiplied, blue first, 32 bits little endian: the byte order of the texture.
+pub const BGRA_BITMAP: u32 = 8194
+
+/// The icon of a running app as a new texture.
+pub fn icon_of(dev: Obj, pid: i32) -> Obj needs { Base, Ct, Desk } {
+    let own: Option<Obj> = match Desk.running(Desk.c_running(), pid) { .Some(a) => Desk.icon(a), .None => .None }
+    let image = own ?? Desk.icon_of_file(Desk.workspace(Desk.c_workspace()), ns(PLAIN_PROGRAM))
+    let tex = Ct.new_texture(dev, Ct.tex_desc(Ct.c_texdesc(), BGRA8, ICON_PX, ICON_PX, false))
+    let side = ICON_PX.to_f64()
+    let r = Rect { x: 0.0, y: 0.0, w: side, h: side }
+    let space = Desk.rgb()
+    if Ct.bitmap(0, ICON_PX, ICON_PX, 8, ICON_PX * 4, space, BGRA_BITMAP) is .Some(c) {
+        if Desk.cg_image(image, mut r, .None, .None) is .Some(img) { Desk.draw_image(c, move Rect { x: 0.0, y: 0.0, w: side, h: side }, img) }
+        if Ct.bitmap_data(c) is .Some(p) { Ct.upload(tex, move Region { x: 0, y: 0, z: 0, w: ICON_PX, h: ICON_PX, d: 1 }, 0, p, ICON_PX * 4) }
+        Ct.end_bitmap(c)
+    }
+    Desk.end_space(space)
+    tex
+}

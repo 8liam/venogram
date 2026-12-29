@@ -5,7 +5,7 @@ namespace venogram
 const DUMP_SECONDS: f64 = 3.0
 
 /// Watches one process without a glass and writes what was seen.
-fn dump(opts: Options, table: str, w: Wires) -> bool needs { Os, vitals.Kernel, std.Unsafe, std.sys.Fs, std.sys.Clock } {
+fn dump(opts: Options, table: str, w: Wires) -> bool needs { Os, std.Unsafe, std.sys.Clock, std.sys.Fs, vitals.Kernel } {
     let _ = w.orders.try_send(.Watch(opts.pid))
     let until = Os.now() + if opts.seconds > 0.0 { opts.seconds } else { DUMP_SECONDS }
     let last: Option<model.Snapshot> = .None
@@ -29,9 +29,8 @@ const ACCESSORY: i64 = 1
 const MOST_STOPS: u64 = 8
 
 /// Handles events until the time is up or the person quits. Returns the report for the log.
-fn run(opts: Options, app: Obj, start: f64, w: Wires) -> str needs { Win, Back, Mtl, Ct, Kit, Rt, Os, Desk, Point, std.Unsafe, objc.BlockSys, objc.BlockRuntime } {
+fn run(opts: Options, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str needs { Back, Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.Unsafe } {
     let .Some(target) = make_target() else { return "no target\n" }
-    let .Some(renderer) = Renderer.new() else { return "no graphics card\n" }
     let mode = kept(RUN_LOOP_MODE)
     let past = Kit.past(Kit.c_date())
     let _ = Rt.retain(past)
@@ -43,7 +42,7 @@ fn run(opts: Options, app: Obj, start: f64, w: Wires) -> str needs { Win, Back, 
     let end = if opts.seconds > 0.0 { start + opts.seconds } else { FOREVER }
     if opts.mode != Mode.Normal {
         let d = g.overlay.first_display()
-        g.path = match opts.mode { .At => .Still(opts.at), .Tour => .Tour(stops(Fields.new(), d.h, 0, std.os.current_pid().to_i32(), MOST_STOPS)), _ => .Orbit(d) }
+        g.path = match opts.mode { .At => .Still(opts.at), .Tour => .Tour(stops(Fields.new(), d.h, 0, MOST_STOPS)), _ => .Orbit(d) }
         let now = Os.now()
         g.run(now, end - SHUT_BEFORE, w)
         g.draw(w)
@@ -79,26 +78,31 @@ fn run(opts: Options, app: Obj, start: f64, w: Wires) -> str needs { Win, Back, 
 }
 
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.Host, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Point, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
+    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Point, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
         let opts = Options.read(std.os.args())
         let pool = Rt.pool_push()
-        let app = Kit.shared_app(Kit.c_app())
+        let app = Post.shared_app(Post.c_app())
         let _ = Kit.set_policy(app, ACCESSORY)
         Kit.finish_launching(app)
         let start = Os.now()
-        let table = std.sys.Fs.read_text("${text_of(.Some(Kit.resource_path(Kit.main_bundle(Kit.c_bundle()))))}/ranges.tsv") ?? ""
+        let table = std.sys.Fs.read_text("${text_of(.Some(Base.resource_path(Base.main_bundle(Base.c_bundle()))))}/ranges.tsv") ?? ""
+        let .Some(renderer) = Renderer.new() else { return 4 }
         let orders: std.sync.Channel<model.Order> = std.sync.Channel.new<model.Order>(8)
-        let w = Wires { orders: orders.sink(), snapshots: std.sync.Channel.new<model.Snapshot>(2) }
+        let asks: std.sync.Channel<Ask> = std.sync.Channel.new<Ask>(8)
+        let w = Wires { orders: orders.sink(), snapshots: std.sync.Channel.new<model.Snapshot>(2), asks: asks.sink(), finds: std.sync.Channel.new<Found>(4) }
         let flow_orders: std.sync.Channel<vitals.FlowOrder> = std.sync.Channel.new<vitals.FlowOrder>(8)
         let flow_samples: std.sync.Channel<vitals.FlowSample> = std.sync.Channel.new<vitals.FlowSample>(2)
-        let (to_flows, from_flows, to_main) = (flow_orders.sink(), flow_samples.sink(), w.snapshots.sink())
+        let (to_flows, from_flows, to_main, from_scout) = (flow_orders.sink(), flow_samples.sink(), w.snapshots.sink(), w.finds.sink())
         let log = "screen=${Os.screen_ok()} ax=${Os.ax_ok()} listen=${Os.listen_ok()}\n"
         let ok = scope {
             let flows = fork { provide { pty.PtySys, std.os.Libc } { vitals.read_flows(flow_orders, from_flows) } }
             let sampler = fork { vitals.sample(orders, to_flows, flow_samples, to_main, table) }
+            let helper = fork { scout(asks, from_scout, renderer.dev) }
             let ok = true
-            if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, app, start, w)) }
+            if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, renderer, app, start, w)) }
             let _ = w.orders.send(.Quit)
+            std.sync.Sink.close(w.asks)
+            std.tasks.Task.join_ok(move helper)
             std.tasks.Task.join_ok(move sampler)
             std.tasks.Task.join_ok(move flows)
             ok
@@ -106,7 +110,11 @@ pub fn main() -> u8 {
         std.sync.Sink.release(move from_flows)
         std.sync.Sink.release(move to_flows)
         std.sync.Sink.release(move to_main)
-        let Wires { orders: to_sampler, snapshots } = move w
+        std.sync.Sink.release(move from_scout)
+        let Wires { orders: to_sampler, snapshots, asks: to_scout, finds } = move w
+        std.sync.Sink.release(move to_scout)
+        std.sync.Channel.release(move finds)
+        std.sync.Channel.release(move asks)
         std.sync.Sink.release(move to_sampler)
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move flow_orders)

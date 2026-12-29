@@ -4,7 +4,7 @@ namespace venogram
 @derive(Copy) @repr(C) pub struct Region { pub x: u64, pub y: u64, pub z: u64, pub w: u64, pub h: u64, pub d: u64 }
 @derive(Copy) @repr(transparent) pub struct Ctx { priv raw: u64 }
 
-pub extern service Ct {
+pub shareable extern service Ct {
     fn line(s: Obj) -> Obj = "CTLineCreateWithAttributedString"
     fn width(l: Obj, mut asc: f64, mut desc: f64, mut lead: f64) -> f64 = "CTLineGetTypographicBounds"
     fn draw(l: Obj, c: Ctx) = "CTLineDraw"
@@ -49,12 +49,12 @@ pub fn Atlas.new(dev: Obj, scale: f64) -> Atlas needs { Ct } {
 }
 
 /// Where label `slot` lies in the texture, after drawing it if it has changed.
-pub fn Atlas.glyphs(mut a: Atlas, slot: u64, t: anatomy.Text) -> anatomy.Glyphs needs { Ct, Kit, Rt } {
+pub fn Atlas.glyphs(mut a: Atlas, slot: u64, t: anatomy.Text) -> anatomy.Glyphs needs { Base, Ct, Rt } {
     if a.cells[slot].rev is .Some(r) { if r == t.rev { return a.cells[slot].glyphs } }
     a.drawn += 1
     let ks: [Obj; 2] = [ns("NSFont"), ns("CTForegroundColorFromContext")]
     let vs: [Obj; 2] = [Ct.font(Ct.c_font(), t.face.size(), weight(t.face)), yes()]
-    let attr = Ct.attributed(Kit.alloc(Ct.c_attr()), ns(t.text), Kit.dict(Kit.c_dict(), vs, ks, 2))
+    let attr = Ct.attributed(Base.alloc(Ct.c_attr()), ns(t.text), Base.dict(Base.c_dict(), vs, ks, 2))
     let line = Ct.line(attr)
     let (asc, desc, lead): (f64, f64, f64) = (0.0, 0.0, 0.0)
     let wide = Ct.width(line, mut asc, mut desc, mut lead)
@@ -71,7 +71,7 @@ pub fn Atlas.glyphs(mut a: Atlas, slot: u64, t: anatomy.Text) -> anatomy.Glyphs 
         if Ct.bitmap_data(c) is .Some(p) { Ct.upload(a.tex, move Region { x, y, z: 0, w, h, d: 1 }, 0, p, w) }
         Ct.end_bitmap(c)
     }
-    Kit.cf_release(line)
+    Base.cf_release(line)
     Rt.release(attr)
     let (tw, th) = ((cw * COLUMNS).to_f32(), (ch * (CELLS / COLUMNS)).to_f32())
     let s = a.scale.to_f32()
@@ -81,11 +81,11 @@ pub fn Atlas.glyphs(mut a: Atlas, slot: u64, t: anatomy.Text) -> anatomy.Glyphs 
 }
 
 /// Copies the words of `f` into `s`, each with its place in the atlas.
-pub fn Atlas.fit(mut a: Atlas, f: anatomy.Frame, labels: Vec<anatomy.Text>, mut s: Sheet) needs { Ct, Kit, Rt } {
+pub fn Atlas.fit(mut a: Atlas, f: anatomy.Frame, labels: Vec<anatomy.Text>, mut s: Sheet) needs { Base, Ct, Rt } {
     a.fit_all(f.words, labels, mut s.words)
     a.fit_all(f.notes, labels, mut s.notes)
 }
-fn Atlas.fit_all(mut a: Atlas, from: Vec<anatomy.Inst>, labels: Vec<anatomy.Text>, mut to: Vec<anatomy.Inst>) needs { Ct, Kit, Rt } {
+fn Atlas.fit_all(mut a: Atlas, from: Vec<anatomy.Inst>, labels: Vec<anatomy.Text>, mut to: Vec<anatomy.Inst>) needs { Base, Ct, Rt } {
     to.clear()
     for w in from {
         let i = w

@@ -8,9 +8,12 @@ const CLOSE_TIME: f64 = 0.17
 const HEAD_START: f64 = 0.012
 /// A window must be under the pointer this long before the glass moves on to it.
 const SETTLE: f64 = 0.08
-/// Frames between two looks for the window under the pointer, and while another one is settling.
-const LOOK_EVERY: u64 = 6
-const LOOK_AGAIN: u64 = 5
+/// Frames between two looks for the window under the pointer.
+const LOOK_EVERY: u64 = 3
+/// The same window is asked about again after this long, in case it changed hands.
+const ASK_AGAIN: f64 = 1.0
+/// Icons kept: of the app in the picture, of the one before, and of those the pointer passed on the way.
+const MOST_ICONS: u64 = 4
 /// Longest step of the picture, so that a hiccup does not make it jump.
 const LONGEST_STEP: f64 = 0.05
 /// Without a frame for this long the display link is stuck, and the loop goes on by itself.
@@ -19,8 +22,8 @@ const STUCK: f64 = 0.25
 const STOP_TIME: f64 = 3.0
 const TRAVEL: f64 = 0.6
 
-/// The two channels between the glass and the sampler.
-pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots: std.sync.Channel<model.Snapshot> }
+/// The channels between the glass and its workers: the sampler and the scout.
+pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots: std.sync.Channel<model.Snapshot>, pub asks: std.sync.Sink<Ask>, pub finds: std.sync.Channel<Found> }
 
 /// Why the glass is open.
 @derive(Copy) pub enum Cause {
@@ -28,11 +31,11 @@ pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots:
     /// A check opened it, until this moment.
     Script(f64),
 }
-@derive(Copy) enum State {
+enum State {
     Shut,
     /// The key is down but was used for something else. It must come up first.
     Spent,
-    Waiting { since: f64, typed: u32 },
+    Waiting { since: f64, typed: u32, over: anatomy.Subject },
     Open { since: f64, cause: Cause },
     Closing { since: f64, opened: f64 },
 }
@@ -41,18 +44,20 @@ pub enum Path { Pointer, Orbit(Rect), Still(Pt), Tour(Vec<Stop>) }
 
 pub struct Glass {
     pub renderer: Renderer, pub overlay: Overlay, pub anatomy: anatomy.Anatomy, scene: Scene, state: State, pub path: Path, pub key: HoldKey
-    fields: Fields, icons: Icons, cursor: Cursor, pub stats: Stats
+    fields: Fields, icons: Vec<(i32, Obj)>, cursor: Cursor, pub stats: Stats
     /// The pid of `--pid`, or 0 to look under the pointer.
     fixed: i32, me: i32
-    under: Under, other: Option<(i32, f64)>, looked: u64
+    under: Owner, other: Option<(Found, f64)>, looked: u64
+    /// The last question to the scout, and when it was asked.
+    asked: (i64, f64)
     place: Pt, last: f64, reduced: bool, stop: u64
 }
 
-pub fn Glass.new(renderer: Renderer, move overlay: Overlay, fixed: i32) -> Glass needs { Point, Kit, Rt, Os, std.Unsafe } {
+pub fn Glass.new(renderer: Renderer, move overlay: Overlay, fixed: i32) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
     Glass {
         renderer, overlay: move overlay, anatomy: anatomy.Anatomy.new(), scene: Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: 1.0 }
-        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: Icons.new(), cursor: Cursor.new(), stats: Stats.new()
-        fixed, me: std.os.current_pid().to_i32(), under: Under { pid: 0, layer: 0 }, other: .None, looked: 0
+        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], cursor: Cursor.new(), stats: Stats.new()
+        fixed, me: std.os.current_pid().to_i32(), under: Owner { window: 0, pid: 0, layer: 0 }, other: .None, looked: 0, asked: (0, 0.0)
         place: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0
     }
 }
@@ -66,38 +71,45 @@ pub fn Glass.patience(g: Glass, now: f64) -> Option<f64> {
     match g.state { .Shut | .Spent => .None, .Waiting { since, .. } => .Some(std.num.max(0.001, since + HOLD_DELAY - now)), _ => .Some(STUCK) }
 }
 
-fn Glass.watch(mut g: Glass, pid: i32, w: Wires) needs { Desk, Kit, Ct, Rt } {
+/// Aims the sampler at a process and keeps its icon.
+fn Glass.watch(mut g: Glass, f: Found, w: Wires) needs { Rt } {
     // What is waiting was seen before this order.
     while w.snapshots.try_recv() is .Ok(_) { }
-    let _ = w.orders.try_send(if pid == 0 { model.Order.Rest } else { .Watch(pid) })
-    g.icons.add(g.renderer.dev, pid)
+    let _ = w.orders.try_send(if f.owner.pid == 0 { model.Order.Rest } else { .Watch(f.owner.pid) })
+    g.under = f.owner
+    if f.icon is .Some(i) {
+        if g.icons.len() == MOST_ICONS { Rt.release(g.icons[0].1); let _ = g.icons.remove(0) ?? (0, i) }
+        g.icons.push((f.owner.pid, i))
+    }
 }
+fn Glass.icon(g: Glass, pid: i32) -> Option<Obj> { let found: Option<Obj> = .None; for (p, i) in g.icons { if p == pid { found = .Some(i) } }; found }
 
-fn subject(pid: i32) -> anatomy.Subject needs { Desk, Kit } { if pid == 0 { .Nothing } else { .App { pid, title: app_name(pid) } } }
+fn subject(f: Found) -> anatomy.Subject { if f.owner.pid == 0 { .Nothing } else { .App { pid: f.owner.pid, title: f.name.clone() } } }
 
-fn Glass.look(mut g: Glass) -> Under needs { Desk, Kit, Os } {
-    let t = Os.now()
-    // Asked every time. Once a second, as an earlier version did, made each answer take 5 to 9 ms instead of 0.4.
-    let u = owner(g.fields, window_at(g.place, g.overlay.number_at(g.place)), g.me)
-    g.stats.lookup(Os.now() - t)
-    if g.fixed != 0 { Under { pid: g.fixed, layer: u.layer } } else { u }
+/// What the glass will open over. Nothing shows yet, so the main thread may wait for the answer.
+fn Glass.aim(mut g: Glass, w: Wires) -> Found needs { Base, Ct, Desk, Keys, Os, Rt } {
+    while w.finds.try_recv() is .Ok(f) { drop_icon(f) }
+    let n = window_at(g.place, g.overlay.number_at(g.place))
+    let f = if g.fixed == 0 { find(g.fields, Ask { window: n, known: 0 }, g.me, g.renderer.dev) } else { Found { owner: Owner { window: n, pid: g.fixed, layer: 0 }, name: app_name(g.fixed), icon: .Some(icon_of(g.renderer.dev, g.fixed)) } }
+    g.asked = (n, Os.now())
+    g.watch(f, w)
+    f
 }
 
 /// Moves between states. The event loop calls this after every wake.
-pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Win, Mtl, Ct, Kit, Rt, Os, Desk, Point } {
+pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
     match g.state {
         .Shut => if g.key.alone() {
-            g.state = .Waiting { since: now, typed: typed() }
-            g.place = Kit.mouse(Kit.c_event())
-            g.under = g.look()
-            g.watch(g.under.pid, w)
+            g.place = Kit.mouse(Post.c_event())
+            let f = g.aim(w)
+            g.state = .Waiting { since: now, typed: typed(), over: subject(f) }
         },
         .Spent => if !g.key.down() { g.state = .Shut },
-        .Waiting { since, typed: before } => if !g.key.alone() || typed() != before {
+        .Waiting { since, typed: before, over } => if !g.key.alone() || typed() != before {
             g.stats.cancelled += 1
             let _ = w.orders.try_send(.Rest)
             g.state = if g.key.down() { .Spent } else { .Shut }
-        } else if now - since >= HOLD_DELAY { g.open(now, .Key) },
+        } else if now - since >= HOLD_DELAY { let s = over.clone(); g.open(now, .Key, move s) },
         .Open { cause, .. } => {
             let over = match cause { .Key => !g.key.down(), .Script(until) => now >= until }
             if over { g.close(now) }
@@ -107,22 +119,22 @@ pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Win, Mtl, Ct, Kit
 }
 
 /// Opens the glass at once, for checks.
-pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Win, Mtl, Ct, Kit, Rt, Os, Desk, Point } {
+pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
     g.place = g.goal(0.0)
-    g.under = g.look()
-    g.watch(g.under.pid, w)
-    g.open(now, .Script(until))
+    let f = g.aim(w)
+    // A tour ends with its last stop.
+    let last = match g.path { .Tour(stops) => now + stops.len().to_f64() * STOP_TIME, _ => until }
+    g.open(now, .Script(std.num.min(until, last)), subject(f))
 }
 
-fn Glass.open(mut g: Glass, now: f64, cause: Cause) needs { Win, Mtl, Ct, Kit, Rt, Os, Desk, Point } {
+fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) needs { Base, Ct, Desk, Mtl, Point, Rt, Win } {
     g.stats.opens += 1
     g.reduced = reduced_motion()
     g.state = .Open { since: now, cause }
     g.last = 0.0
     g.looked = 0
-    g.other = .None
     g.scene.wave = if g.reduced { 0.0 } else { 1.0 }
-    g.anatomy.open(subject(g.under.pid), g.reduced)
+    g.anatomy.open(move over, g.reduced)
     if cause is .Key {
         g.overlay.catch_mouse(true)
         g.cursor.hide(true)
@@ -137,7 +149,7 @@ fn Glass.close(mut g: Glass, now: f64) {
 }
 
 /// Takes the glass away at once and lets the sampler rest.
-pub fn Glass.shut(mut g: Glass, w: Wires) needs { Win, Desk, Point } {
+pub fn Glass.shut(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Point, Rt, Win } {
     if !g.is_showing() { return }
     g.overlay.hide()
     g.cursor.hide(false)
@@ -146,9 +158,9 @@ pub fn Glass.shut(mut g: Glass, w: Wires) needs { Win, Desk, Point } {
 }
 
 /// Where the glass wants to be, `t` seconds after it opened.
-fn Glass.goal(g: Glass, t: f64) -> Pt needs { Kit } {
+fn Glass.goal(g: Glass, t: f64) -> Pt needs { Kit, Post } {
     match g.path {
-        .Pointer => Kit.mouse(Kit.c_event()),
+        .Pointer => Kit.mouse(Post.c_event()),
         .Orbit(r) => Pt { x: r.x + r.w * (0.5 + 0.27 * std.f64.cos(t * 1.1)), y: r.y + r.h * (0.5 + 0.20 * std.f64.sin(t * 1.7)) },
         .Still(p) => p,
         .Tour(stops) => {
@@ -172,28 +184,36 @@ fn Glass.size(g: Glass, now: f64) -> f64 {
 }
 
 /// Moves on when another window has been under the glass for long enough.
-fn Glass.follow(mut g: Glass, now: f64, w: Wires) needs { Desk, Kit, Ct, Rt, Os } {
+fn Glass.follow(mut g: Glass, now: f64, w: Wires) needs { Keys, Os, Rt } {
+    if g.fixed != 0 { return }
     g.looked += 1
-    let every = if g.other.is_some() { LOOK_AGAIN } else { LOOK_EVERY }
-    if g.looked < every { return }
-    g.looked = 0
-    let seen = g.look()
-    if seen.pid == g.under.pid { g.under = seen; g.other = .None; return }
-    if g.other is .Some((pid, since)) {
-        if pid == seen.pid {
-            if now - since < SETTLE { return }
-            g.under = seen
-            g.other = .None
-            g.watch(seen.pid, w)
-            g.anatomy.swap(subject(seen.pid))
-            return
+    if g.looked >= LOOK_EVERY {
+        g.looked = 0
+        let t = Os.now()
+        let n = window_at(g.place, g.overlay.number_at(g.place))
+        g.stats.lookup(Os.now() - t)
+        if n != g.asked.0 || now - g.asked.1 >= ASK_AGAIN {
+            g.asked = (n, now)
+            let _ = w.asks.try_send(Ask { window: n, known: g.under.pid })
         }
     }
-    g.other = .Some((seen.pid, now))
+    while w.finds.try_recv() is .Ok(f) {
+        // An answer about a window that the pointer has left already.
+        if f.owner.window != g.asked.0 { drop_icon(f); continue }
+        let since = match g.other { .Some((o, t)) => if o.owner.pid == f.owner.pid { t } else { now }, .None => now }
+        if std.mem.replace(mut g.other, .None) is .Some((old, _)) { drop_icon(old) }
+        if f.owner.pid == g.under.pid { g.under = f.owner } else { g.other = .Some((move f, since)) }
+    }
+    let ready = match g.other { .Some((_, since)) => now - since >= SETTLE, .None => false }
+    if !ready { return }
+    if std.mem.replace(mut g.other, .None) is .Some((f, _)) {
+        g.watch(f, w)
+        g.anatomy.swap(subject(f))
+    }
 }
 
 /// Draws one frame.
-pub fn Glass.draw(mut g: Glass, w: Wires) needs { Win, Mtl, Ct, Kit, Rt, Os, Desk, Point } {
+pub fn Glass.draw(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Kit, Mtl, Os, Post, Rt, Win } {
     let now = Os.now()
     let opened = match g.state { .Open { since, .. } => since, .Closing { opened, .. } => opened, _ => return }
     while w.snapshots.try_recv() is .Ok(s) { g.anatomy.take(move s) }
@@ -203,16 +223,16 @@ pub fn Glass.draw(mut g: Glass, w: Wires) needs { Win, Mtl, Ct, Kit, Rt, Os, Des
     let gap = if g.last == 0.0 || tick == 0.0 { 0.0 } else { tick - g.last }
     g.last = tick
     g.place = g.goal(now - opened)
-    if g.state is .Open { .. } { g.follow(now, w) }
     if g.path is .Tour(_) { g.count_stop(now - opened) }
     g.anatomy.step(std.num.clamp(gap, 0.0, LONGEST_STEP), g.place.x, g.place.y)
     g.anatomy.frame(mut g.scene.frame)
     g.scene.t = g.anatomy.beatclock
-    g.scene.icon = g.icons.get(g.anatomy.drawn())
+    g.scene.icon = g.icon(g.anatomy.drawn())
     let size = g.size(now)
     g.overlay.show(g.renderer, g.place, size, g.scene, g.anatomy.labels)
     let done = Os.now()
     g.stats.frame(gap, done - now, match times { .Some(t) => t.1 - done, .None => 0.0 })
+    if g.state is .Open { .. } { g.follow(now, w) }
 }
 
 /// Writes what was seen at a stop of the tour, just before the glass leaves it.

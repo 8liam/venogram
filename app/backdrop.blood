@@ -33,7 +33,7 @@ const TINT: [f32; 20] = [
 ]
 
 /// A square layer as wide as the glass that shows what lies behind it, or nothing when macOS lacks a part of it.
-pub fn backdrop(scale: f64) -> Option<Obj> needs { Back, Kit, Rt } {
+pub fn backdrop(scale: f64) -> Option<Obj> needs { Back, Base, Rt } {
     let .Some(c_backdrop) = Rt.cls(c"CABackdropLayer") else { return .None }
     let .Some(c_filter) = Rt.cls(c"CAFilter") else { return .None }
     let .Some(c_mesh) = Rt.cls(c"CAMeshTransform") else { return .None }
@@ -46,21 +46,21 @@ pub fn backdrop(scale: f64) -> Option<Obj> needs { Back, Kit, Rt } {
     let .Some(b) = Back.layer(c_backdrop) else { return .None }
     Back.set_value(blur, num(BLUR), ns("inputRadius"))
     let tones: [Obj; 4] = [num(TONES[0]), num(TONES[1]), num(TONES[2]), num(TONES[3])]
-    Back.set_value(curve, Kit.array(Kit.c_array(), tones, 4), ns("inputValues"))
+    Back.set_value(curve, Base.array(Base.c_array(), tones, 4), ns("inputValues"))
     Back.set_value(curve, num(1.0), ns("inputAmount"))
     Back.set_value(tint, Back.matrix_value(Back.c_value(), ColorMatrix { m: TINT }, c"{CAColorMatrix=ffffffffffffffffffff}"), ns("inputColorMatrix"))
     Back.set_frame(b, move Rect { x: PAD, y: PAD, w: anatomy.RADIUS * 2.0, h: anatomy.RADIUS * 2.0 })
     Back.set_value(b, yes(), ns("windowServerAware"))
     Back.set_value(b, num(scale), ns("scale"))
     let filters: [Obj; 3] = [blur, curve, tint]
-    Back.set_filters(b, Kit.array(Kit.c_array(), filters, 3))
+    Back.set_filters(b, Base.array(Base.c_array(), filters, 3))
     Back.set_value(b, mesh, ns("meshTransform"))
     .Some(b)
 }
 
 /// A square grid squeezed onto the disc. A round mesh with one centre point makes WindowServer draw spikes across the
 /// display, so every quad here keeps a real area.
-fn warp(c_mesh: Obj) -> Option<Obj> needs { Back, Kit } {
+fn warp(c_mesh: Obj) -> Option<Obj> needs { Back, Base } {
     let w = MESH_N + 1
     let vs: Vec<MeshVertex> = Vec.with_capacity<MeshVertex>(w * w)
     for j in 0..w {

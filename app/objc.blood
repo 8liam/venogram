@@ -12,7 +12,8 @@ namespace venogram
 pub fn Rect.has(r: Rect, p: Pt) -> bool { p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h }
 pub fn Rect.middle(r: Rect) -> Pt { Pt { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 } }
 
-pub extern service Rt {
+/// The Objective-C run time, which any thread may use.
+pub shareable extern service Rt {
     fn cls(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
     fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
     fn new_class(sup: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
@@ -40,36 +41,15 @@ pub extern service Os {
     fn device() -> Option<Obj> = "MTLCreateSystemDefaultDevice"
 }
 
-pub extern service Kit {
-    @objc_class("NSApplication") fn c_app() -> Obj
+/// Strings, numbers, collections and files of Foundation. All safe on any thread.
+pub shareable extern service Base {
     @objc_class("NSString") fn c_string() -> Obj
-    @objc_class("NSDate") fn c_date() -> Obj
     @objc_class("NSBundle") fn c_bundle() -> Obj
-    @objc_class("NSEvent") fn c_event() -> Obj
     @objc_class("NSNumber") fn c_number() -> Obj
     @objc_class("NSArray") fn c_array() -> Obj
     @objc_class("NSDictionary") fn c_dict() -> Obj
     @objc_class("NSObject") fn c_object() -> Obj
-    @objc_class("NSRunLoop") fn c_runloop() -> Obj
-    @objc_class("NSNotificationCenter") fn c_notes() -> Obj
     @objc_class("NSURL") fn c_url() -> Obj
-    @objc("sharedApplication") fn shared_app(c: Obj) -> Obj
-    @objc("setActivationPolicy:") fn set_policy(a: Obj, p: i64) -> bool
-    @objc("finishLaunching") fn finish_launching(a: Obj)
-    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, deq: bool) -> Option<Obj>
-    @objc("sendEvent:") fn send_event(a: Obj, e: Obj)
-    @objc("postEvent:atStart:") fn post_event(a: Obj, e: Obj, at_start: bool)
-    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
-    fn other_event(c: Obj, ty: u64, move at: Pt, flags: u64, ts: f64, win: i64, ctx: Option<Obj>, sub: i16, d1: i64, d2: i64) -> Option<Obj>
-    @objc("type") fn event_type(e: Obj) -> u64
-    @objc("subtype") fn event_subtype(e: Obj) -> i16
-    @objc("data1") fn event_data1(e: Obj) -> i64
-    @objc("data2") fn event_data2(e: Obj) -> i64
-    @objc("mouseLocation") fn mouse(c: Obj) -> Pt
-    @objc("mainRunLoop") fn main_runloop(c: Obj) -> Obj
-    @objc("distantPast") fn past(c: Obj) -> Obj
-    @objc("distantFuture") fn future(c: Obj) -> Obj
-    @objc("dateWithTimeIntervalSinceNow:") fn soon(c: Obj, s: f64) -> Obj
     @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Obj
     @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
     @objc("mainBundle") fn main_bundle(c: Obj) -> Obj
@@ -82,30 +62,60 @@ pub extern service Kit {
     @objc("dictionaryWithObjects:forKeys:count:") fn dict(c: Obj, @ptr v: [Obj], @ptr k: [Obj], n: u64) -> Obj
     @objc("count") fn count(a: Obj) -> u64
     @objc("objectAtIndex:") fn item(a: Obj, i: u64) -> Obj
-    @objc("tag") fn tag(i: Obj) -> i64
-    @objc("defaultCenter") fn center(c: Obj) -> Obj
-    @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, s: Sel, name: Obj, from: Option<Obj>)
     @objc("fileURLWithPath:") fn file_url(c: Obj, p: Obj) -> Obj
     fn cf_release(o: Obj) = "CFRelease"
 }
 
+/// Posting an event, which AppKit allows from any thread.
+pub shareable extern service Post {
+    @objc_class("NSApplication") fn c_app() -> Obj
+    @objc_class("NSEvent") fn c_event() -> Obj
+    @objc("sharedApplication") fn shared_app(c: Obj) -> Obj
+    @objc("postEvent:atStart:") fn post_event(a: Obj, e: Obj, at_start: bool)
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other_event(c: Obj, ty: u64, move at: Pt, flags: u64, ts: f64, win: i64, ctx: Option<Obj>, sub: i16, d1: i64, d2: i64) -> Option<Obj>
+}
+
+/// AppKit on the main thread.
+pub extern service Kit {
+    @objc_class("NSDate") fn c_date() -> Obj
+    @objc_class("NSRunLoop") fn c_runloop() -> Obj
+    @objc_class("NSNotificationCenter") fn c_notes() -> Obj
+    @objc("setActivationPolicy:") fn set_policy(a: Obj, p: i64) -> bool
+    @objc("finishLaunching") fn finish_launching(a: Obj)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, deq: bool) -> Option<Obj>
+    @objc("sendEvent:") fn send_event(a: Obj, e: Obj)
+    @objc("type") fn event_type(e: Obj) -> u64
+    @objc("subtype") fn event_subtype(e: Obj) -> i16
+    @objc("data1") fn event_data1(e: Obj) -> i64
+    @objc("data2") fn event_data2(e: Obj) -> i64
+    @objc("mouseLocation") fn mouse(c: Obj) -> Pt
+    @objc("mainRunLoop") fn main_runloop(c: Obj) -> Obj
+    @objc("distantPast") fn past(c: Obj) -> Obj
+    @objc("distantFuture") fn future(c: Obj) -> Obj
+    @objc("dateWithTimeIntervalSinceNow:") fn soon(c: Obj, s: f64) -> Obj
+    @objc("tag") fn tag(i: Obj) -> i64
+    @objc("defaultCenter") fn center(c: Obj) -> Obj
+    @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, s: Sel, name: Obj, from: Option<Obj>)
+}
+
 /// An autoreleased `NSString`.
-pub fn ns(s: str) -> Obj needs { Kit } {
+pub fn ns(s: str) -> Obj needs { Base } {
     provide { std.mem.Arena } {
         let c = try { std.ffi.CStr.from_str(s)? } catch { std.Malformed { .. } => std.ffi.cstr_static("") }
-        Kit.string(Kit.c_string(), c)
+        Base.string(Base.c_string(), c)
     }
 }
 /// A string that is kept for the life of the process.
-pub fn kept(s: str) -> Obj needs { Kit, Rt } { let o = ns(s); let _ = Rt.retain(o); o }
-pub fn text_of(o: Option<Obj>) -> str needs { Kit } { match o { .Some(s) => Kit.utf8(s).to_str() ?? "", .None => "" } }
-pub fn num(v: f64) -> Obj needs { Kit } { Kit.num(Kit.c_number(), v) }
-pub fn yes() -> Obj needs { Kit } { Kit.boolean(Kit.c_number(), true) }
+pub fn kept(s: str) -> Obj needs { Base, Rt } { let o = ns(s); let _ = Rt.retain(o); o }
+pub fn text_of(o: Option<Obj>) -> str needs { Base } { match o { .Some(s) => Base.utf8(s).to_str() ?? "", .None => "" } }
+pub fn num(v: f64) -> Obj needs { Base } { Base.num(Base.c_number(), v) }
+pub fn yes() -> Obj needs { Base } { Base.boolean(Base.c_number(), true) }
 /// A dictionary with string keys.
-pub fn dict(keys: [str], values: [Obj]) -> Obj needs { Kit } {
+pub fn dict(keys: [str], values: [Obj]) -> Obj needs { Base } {
     let ks: Vec<Obj> = []
     for k in keys { ks.push(ns(k)) }
-    Kit.dict(Kit.c_dict(), values, ks.view_of(), keys.len())
+    Base.dict(Base.c_dict(), values, ks.view_of(), keys.len())
 }
 
 /// User and system CPU time of this process in seconds.
@@ -136,10 +146,10 @@ const DEFINED_BY_APP: u64 = 15
 const OUR_SUBTYPE: i16 = 7
 
 /// Posts an application event so the blocking event wait returns. Callbacks do nothing else.
-pub fn wake(w: Wake) needs { Kit, Os } {
+pub fn wake(w: Wake) needs { Os, Post } {
     let (what, detail): (i64, i64) = match w { .Tick => (1, 0), .Keys => (2, 0), .Pick(t) => (3, t), .Screens => (4, 0), .Click => (5, 0), .Clip(ok) => (6, ok) }
-    if Kit.other_event(Kit.c_event(), DEFINED_BY_APP, move Pt { x: 0.0, y: 0.0 }, 0, Os.now(), 0, .None, OUR_SUBTYPE, what, detail) is .Some(e) {
-        Kit.post_event(Kit.shared_app(Kit.c_app()), e, true)
+    if Post.other_event(Post.c_event(), DEFINED_BY_APP, move Pt { x: 0.0, y: 0.0 }, 0, Os.now(), 0, .None, OUR_SUBTYPE, what, detail) is .Some(e) {
+        Post.post_event(Post.shared_app(Post.c_app()), e, true)
     }
 }
 /// What a posted event says, or nothing for an event of AppKit's own.
@@ -149,18 +159,18 @@ pub fn wake_of(e: Obj) -> Option<Wake> needs { Kit } {
 }
 
 @c_fn("venogram_tick")
-pub fn on_tick(_this: u64, _cmd: u64, _link: u64) { provide { Kit, Os } { wake(.Tick) } }
+pub fn on_tick(_this: u64, _cmd: u64, _link: u64) { provide { Base, Post, Kit, Os } { wake(.Tick) } }
 @c_fn("venogram_screens")
-pub fn on_screens(_this: u64, _cmd: u64, _note: u64) { provide { Kit, Os } { wake(.Screens) } }
+pub fn on_screens(_this: u64, _cmd: u64, _note: u64) { provide { Base, Post, Kit, Os } { wake(.Screens) } }
 @c_fn("venogram_pick")
-pub fn on_pick(_this: u64, _cmd: u64, item: u64) { provide { Kit, Os } { wake(.Pick(Kit.tag(Obj { raw: item }))) } }
+pub fn on_pick(_this: u64, _cmd: u64, item: u64) { provide { Base, Post, Kit, Os } { wake(.Pick(Kit.tag(Obj { raw: item }))) } }
 
 /// The one object that AppKit calls back: display links, menu entries and display changes.
-pub fn make_target() -> Option<Obj> needs { Kit, Rt } {
-    let .Some(c) = Rt.new_class(Kit.c_object(), c"VenogramTarget", 0) else { return .None }
+pub fn make_target() -> Option<Obj> needs { Base, Rt } {
+    let .Some(c) = Rt.new_class(Base.c_object(), c"VenogramTarget", 0) else { return .None }
     let _ = Rt.add_method(c, Rt.sel(c"tick:"), Rt.tick_imp(), c"v@:@")
     let _ = Rt.add_method(c, Rt.sel(c"pick:"), Rt.pick_imp(), c"v@:@")
     let _ = Rt.add_method(c, Rt.sel(c"screens:"), Rt.screens_imp(), c"v@:@")
     Rt.register(c)
-    .Some(Kit.new(c))
+    .Some(Base.new(c))
 }

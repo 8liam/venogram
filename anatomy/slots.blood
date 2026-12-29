@@ -69,7 +69,7 @@ fn Life.is_here(l: Life) -> bool { l is .Here(_) }
 
 /// What the glass is over.
 pub enum Subject { Nothing, App { pid: i32, title: str } }
-fn Subject.pid(s: Subject) -> i32 { match s { .App { pid, .. } => pid, .Nothing => 0 } }
+pub fn Subject.pid(s: Subject) -> i32 { match s { .App { pid, .. } => pid, .Nothing => 0 } }
 
 @derive(Copy) enum Exit { Staying, Swapping(f64), Closing(f64) }
 /// An item that the pointer can rest on.

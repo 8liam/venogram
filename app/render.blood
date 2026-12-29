@@ -21,7 +21,7 @@ const QUAD: u64 = 4
 const TRIANGLE: u64 = 3
 const TRIANGLE_STRIP: u64 = 4
 
-pub extern service Mtl {
+pub shareable extern service Mtl {
     @objc_class("MTLRenderPipelineDescriptor") fn c_pipe() -> Obj
     @objc_class("MTLRenderPassDescriptor") fn c_pass() -> Obj
     @objc("newCommandQueue") fn queue(d: Obj) -> Obj
@@ -60,7 +60,7 @@ pub extern service Mtl {
 @derive(Copy) pub struct Renderer { pub dev: Obj, pub queue: Obj, glass: Obj, vein: Obj, dot: Obj, icon: Obj, text: Obj, plate: Obj }
 
 /// Nothing when the Mac has no usable graphics card or its driver refuses the shaders.
-pub fn Renderer.new() -> Option<Renderer> needs { Kit, Os, Mtl } {
+pub fn Renderer.new() -> Option<Renderer> needs { Base, Mtl, Os } {
     let .Some(dev) = Os.device() else { return .None }
     let err: Option<Obj> = .None
     let .Some(lib) = Mtl.library(dev, ns(SHADER), .None, mut err) else { return .None }
@@ -74,8 +74,8 @@ pub fn Renderer.new() -> Option<Renderer> needs { Kit, Os, Mtl } {
 }
 
 /// Colours arrive multiplied by their alpha: source factor one, destination factor one minus alpha.
-fn pipe(dev: Obj, lib: Obj, name: str) -> Option<Obj> needs { Kit, Mtl } {
-    let d = Kit.new(Mtl.c_pipe())
+fn pipe(dev: Obj, lib: Obj, name: str) -> Option<Obj> needs { Base, Mtl } {
+    let d = Base.new(Mtl.c_pipe())
     Mtl.set_vs(d, Mtl.function(lib, ns("vs_$name")))
     Mtl.set_fs(d, Mtl.function(lib, ns("fs_$name")))
     let a = Mtl.at(Mtl.attachments(d), 0)
