@@ -1,0 +1,69 @@
+/// The last look as a recording: what the anatomy was told, not what it drew. Playing it again gives the same picture
+/// at any size and frame rate. It lives in memory only.
+namespace anatomy
+
+/// How much of a look is kept, in seconds.
+pub const REEL_SECONDS: f64 = 8.0
+/// Rounding of many small steps must not cut one into pieces.
+const SLIVER: f64 = 0.000001
+
+enum Beat { Step { dt: f64, x: f64, y: f64 }, Take(model.Snapshot), Swap(Subject) }
+
+/// `base` is the anatomy before the first beat, and `age` how long the glass had been open then.
+pub struct Reel { base: Option<Anatomy>, age: f64, beats: std.VecDeque<Beat>, length: f64 }
+pub fn Reel.new() -> Reel { Reel { base: .None, age: 0.0, beats: std.VecDeque.new<Beat>(), length: 0.0 } }
+
+/// Starts over with a glass that has just opened.
+pub fn Reel.begin(mut r: Reel, a: Anatomy) {
+    r.base = .Some(a.clone())
+    r.age = 0.0
+    r.length = 0.0
+    r.beats.clear()
+}
+pub fn Reel.take(mut r: Reel, s: model.Snapshot) { r.beats.push_back(.Take(s.clone())) }
+pub fn Reel.swap(mut r: Reel, s: Subject) { r.beats.push_back(.Swap(s.clone())) }
+/// Adds a step. What is older than the reel is long goes into its base.
+pub fn Reel.step(mut r: Reel, dt: f64, x: f64, y: f64) {
+    r.beats.push_back(.Step { dt, x, y })
+    r.length += dt
+    while r.length > REEL_SECONDS {
+        let .Some(b) = r.beats.pop_front() else { break }
+        if b is .Step { dt, .. } { r.length -= dt; r.age += dt }
+        if std.mem.replace(mut r.base, .None) is .Some(a) { a.replay(move b); r.base = .Some(move a) }
+    }
+}
+/// Whether there is something to play.
+pub fn Reel.has_look(r: Reel) -> bool { r.base.is_some() && r.length > 0.0 }
+/// Seconds of the recording.
+pub fn Reel.length(r: Reel) -> f64 { r.length }
+
+fn Anatomy.replay(mut a: Anatomy, move b: Beat) {
+    match b { .Step { dt, x, y } => a.step(dt, x, y), .Take(s) => a.take(move s), .Swap(s) => a.swap(move s) }
+}
+
+/// A reel that is being played. `age` is how long the glass has been open.
+pub struct Player { pub anatomy: Anatomy, pub age: f64, beats: std.VecDeque<Beat>, rest: Option<(f64, f64, f64)> }
+/// Nothing when nothing was recorded.
+pub fn Reel.play(r: Reel) -> Option<Player> {
+    match r.base { .Some(a) => .Some(Player { anatomy: a.clone(), age: r.age, beats: r.beats.clone(), rest: .None }), .None => .None }
+}
+/// Moves on by `dt`, whatever the steps were when it was recorded.
+pub fn Player.advance(mut p: Player, dt: f64) {
+    let need = dt
+    while need > SLIVER {
+        let (left, x, y) = match p.rest {
+            .Some(s) => s,
+            .None => match p.beats.pop_front() {
+                .Some(.Step { dt, x, y }) => (dt, x, y),
+                .Some(b) => { p.anatomy.replay(move b); continue },
+                .None => return,
+            },
+        }
+        let whole = left <= need + SLIVER
+        let part = if whole { left } else { need }
+        p.anatomy.step(part, x, y)
+        p.age += part
+        need -= part
+        p.rest = if whole { .None } else { .Some((left - part, x, y)) }
+    }
+}

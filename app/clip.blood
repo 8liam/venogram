@@ -1,0 +1,122 @@
+/// Saves the last look as a video. The recording is played again into pictures of its own, on a worker, so the glass on
+/// screen never waits for it. What lay behind the glass is not in it: reading that would need Screen Recording.
+namespace venogram
+
+@derive(Copy) @repr(C) pub struct CMTime { value: i64, scale: i32, flags: u32, epoch: i64 }
+
+/// AVFoundation and pixel buffers. The worker owns every object it makes here.
+pub shareable extern service Film {
+    @objc_class("AVAssetWriter") fn c_writer() -> Obj
+    @objc_class("AVAssetWriterInput") fn c_input() -> Obj
+    @objc_class("AVAssetWriterInputPixelBufferAdaptor") fn c_adaptor() -> Obj
+    @objc("initWithURL:fileType:error:") fn init_writer(w: Obj, url: Obj, ty: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("assetWriterInputWithMediaType:outputSettings:") fn input(c: Obj, media: Obj, settings: Obj) -> Obj
+    @objc("assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sourcePixelBufferAttributes:") fn adaptor(c: Obj, i: Obj, attrs: Obj) -> Obj
+    @objc("addInput:") fn add_input(w: Obj, i: Obj)
+    @objc("startWriting") fn start(w: Obj) -> bool
+    @objc("startSessionAtSourceTime:") fn start_session(w: Obj, move t: CMTime)
+    @objc("isReadyForMoreMediaData") fn ready(i: Obj) -> bool
+    @objc("appendPixelBuffer:withPresentationTime:") fn append(a: Obj, b: Obj, move t: CMTime) -> bool
+    @objc("pixelBufferPool") fn pool(a: Obj) -> Option<Obj>
+    @objc("markAsFinished") fn end_input(i: Obj)
+    @objc("finishWriting") fn finish(w: Obj) -> bool
+    fn new_buffer(alloc: u64, pool: Obj, mut out: Option<Obj>) -> i32 = "CVPixelBufferPoolCreatePixelBuffer"
+    fn lock(b: Obj, flags: u64) -> i32 = "CVPixelBufferLockBaseAddress"
+    fn unlock(b: Obj, flags: u64) -> i32 = "CVPixelBufferUnlockBaseAddress"
+    fn pixels(b: Obj) -> Option<std.ffi.Ptr<u8>> = "CVPixelBufferGetBaseAddress"
+    fn row_bytes(b: Obj) -> u64 = "CVPixelBufferGetBytesPerRow"
+    fn rename(from: std.ffi.CStr, to: std.ffi.CStr) -> i32 = "rename"
+    fn unlink(path: std.ffi.CStr) -> i32 = "unlink"
+}
+
+const CLIP_PX: u64 = 1080
+const CLIP_RATE: i32 = 60
+/// `kCVPixelFormatType_32BGRA`.
+const PIXELS_BGRA: f64 = 1111970369.0
+/// `kCMTimeFlags_Valid`.
+const VALID: u32 = 1
+/// The name in the lower right corner ends here, in points from the centre.
+const BRAND_X: f64 = 262.0
+const BRAND_Y: f64 = -254.0
+/// The number of an instance that keeps a word from being cut at the rim. See the text shader.
+const OUTSIDE: u64 = 15
+/// How long to wait for the encoder before looking again.
+const BREATH: i64 = 1
+
+/// A clip to write. It owns one reference to every icon.
+pub struct Job { pub path: str, pub reel: anatomy.Reel, pub icons: Vec<(i32, Obj)>, pub wave: f64 }
+
+/// Writes clips until the channel closes, and tells the event loop how each went.
+pub fn cut_clips(jobs: std.sync.Channel<Job>, r: Renderer) needs { Audio, Base, Ct, Desk, Film, Keys, Kit, Mtl, Os, Pic, Point, Post, Rt, Win, std.sys.Clock } {
+    loop {
+        let j = jobs.recv() ?? { return }
+        let pool = Rt.pool_push()
+        let draft = "${j.path}.unfinished.mp4"
+        let frames = j.export(r, draft)
+        // A clip appears under its name only when it is whole.
+        let ok = frames > 0 && Film.rename(Base.utf8(ns(draft)), Base.utf8(ns(j.path))) == 0
+        if !ok { let _ = Film.unlink(Base.utf8(ns(draft))) }
+        for (_, i) in j.icons { Rt.release(i) }
+        wake(.Clip(if ok { frames.to_i64() } else { 0 }))
+        Rt.pool_pop(pool)
+    }
+}
+
+fn settings() -> Obj needs { Base } {
+    let px = num(CLIP_PX.to_f64())
+    let hd = ns("ITU_R_709_2")
+    let colour = dict(["ColorPrimaries", "TransferFunction", "YCbCrMatrix"], [hd, hd, hd])
+    dict(["AVVideoCodecKey", "AVVideoWidthKey", "AVVideoHeightKey", "AVVideoColorPropertiesKey"], [ns("avc1"), px, px, colour])
+}
+
+/// Returns the frames written, or 0 when anything failed.
+fn Job.export(j: Job, r: Renderer, path: str) -> u64 needs { Audio, Base, Ct, Desk, Film, Keys, Kit, Mtl, Os, Pic, Point, Post, Rt, Win, std.sys.Clock } {
+    let .Some(p) = j.reel.play() else { return 0 }
+    let err: Option<Obj> = .None
+    let .Some(w) = Film.init_writer(Base.alloc(Film.c_writer()), Base.file_url(Base.c_url(), ns(path)), ns("public.mpeg-4"), mut err) else { return 0 }
+    defer Rt.release(w)
+    let i = Film.input(Film.c_input(), ns("vide"), settings())
+    let px = num(CLIP_PX.to_f64())
+    let a = Film.adaptor(Film.c_adaptor(), i, dict(["PixelFormatType", "Width", "Height"], [num(PIXELS_BGRA), px, px]))
+    Film.add_input(w, i)
+    if !Film.start(w) { return 0 }
+    Film.start_session(w, move CMTime { value: 0, scale: CLIP_RATE, flags: VALID, epoch: 0 })
+    let c = Canvas.new(r, CLIP_PX)
+    defer c.free()
+    let s = Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: j.wave }
+    let rate = CLIP_RATE.to_f64()
+    let frames = std.f64.round(j.reel.length() * rate).to_u64()
+    let written: u64 = 0
+    for k in 0..frames {
+        let pool = Rt.pool_push()
+        p.advance(1.0 / rate)
+        p.anatomy.frame(mut s.frame)
+        anatomy.note(mut s.frame.notes, anatomy.L_BRAND, BRAND_X, BRAND_Y, 1.0, anatomy.MUTED, 1.0)
+        // Outside the glass, where other words end.
+        s.frame.notes[s.frame.notes.len() - 1].v[OUTSIDE] = 1.0
+        s.t = p.anatomy.beatclock
+        s.icon = icon_for(j.icons, p.anatomy.drawn())
+        c.draw(r, s, p.anatomy.labels, if j.wave == 0.0 { 1.0 } else { anatomy.opening(p.age + HEAD_START) }, BACKDROP)
+        while !Film.ready(i) { std.sys.Clock.sleep(std.time.millis(BREATH)) }
+        if c.append(a, k) { written += 1 }
+        Rt.pool_pop(pool)
+    }
+    Film.end_input(i)
+    if Film.finish(w) && written == frames { written } else { 0 }
+}
+
+/// Copies the picture into a buffer of the encoder's, as frame `k`.
+fn Canvas.append(c: Canvas, adaptor: Obj, k: u64) -> bool needs { Base, Film, Pic } {
+    let .Some(pool) = Film.pool(adaptor) else { return false }
+    let made: Option<Obj> = .None
+    let _ = Film.new_buffer(0, pool, mut made)
+    let .Some(b) = made else { return false }
+    defer Base.cf_release(b)
+    if Film.lock(b, 0) != 0 { return false }
+    if Film.pixels(b) is .Some(to) { Pic.read_back(c.target, to, Film.row_bytes(b), move Region { x: 0, y: 0, z: 0, w: c.px, h: c.px, d: 1 }, 0) }
+    let _ = Film.unlock(b, 0)
+    Film.append(adaptor, b, move CMTime { value: k.to_i64(), scale: CLIP_RATE, flags: VALID, epoch: 0 })
+}
+
+/// The icon of an app among those of a look.
+pub fn icon_for(icons: Vec<(i32, Obj)>, pid: i32) -> Option<Obj> { let found: Option<Obj> = .None; for (p, i) in icons { if p == pid { found = .Some(i) } }; found }

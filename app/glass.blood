@@ -22,8 +22,8 @@ const STUCK: f64 = 0.25
 const STOP_TIME: f64 = 3.0
 const TRAVEL: f64 = 0.6
 
-/// The channels between the glass and its workers: the sampler and the scout.
-pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots: std.sync.Channel<model.Snapshot>, pub asks: std.sync.Sink<Ask>, pub finds: std.sync.Channel<Found> }
+/// The channels to the workers: the sampler, the scout and the one that writes clips.
+pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots: std.sync.Channel<model.Snapshot>, pub asks: std.sync.Sink<Ask>, pub finds: std.sync.Channel<Found>, pub clips: std.sync.Sink<Job> }
 
 /// Why the glass is open.
 @derive(Copy) pub enum Cause {
@@ -48,7 +48,7 @@ pub enum Path { Pointer, Orbit(Rect), Still(Pt), Tour(Vec<Stop>) }
 
 pub struct Glass {
     pub renderer: Renderer, pub overlay: Overlay, pub anatomy: anatomy.Anatomy, scene: Scene, state: State, pub path: Path, pub key: HoldKey
-    fields: Fields, icons: Vec<(i32, Obj)>, cursor: Cursor, pub stats: Stats, pub sounds: Sounds, heard: (u64, u64), hand: Hand, pub wants_clip: bool
+    fields: Fields, icons: Vec<(i32, Obj)>, reel: anatomy.Reel, cursor: Cursor, pub stats: Stats, pub sounds: Sounds, heard: (u64, u64), hand: Hand, pub wants_clip: bool
     /// The pid of `--pid`, or 0 to look under the pointer.
     fixed: i32, me: i32
     under: Owner, other: Option<(Found, f64)>, looked: u64
@@ -60,7 +60,7 @@ pub struct Glass {
 pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds, fixed: i32) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
     Glass {
         renderer, overlay: move overlay, anatomy: anatomy.Anatomy.new(), scene: Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: 1.0 }
-        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], cursor: Cursor.new(), stats: Stats.new(), sounds: move sounds, heard: (0, 0), hand: Hand.new(), wants_clip: false
+        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], reel: anatomy.Reel.new(), cursor: Cursor.new(), stats: Stats.new(), sounds: move sounds, heard: (0, 0), hand: Hand.new(), wants_clip: false
         fixed, me: std.os.current_pid().to_i32(), under: Owner { window: 0, pid: 0, layer: 0 }, other: .None, looked: 0, asked: (0, 0.0)
         place: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0
     }
@@ -86,7 +86,13 @@ fn Glass.watch(mut g: Glass, f: Found, w: Wires) needs { Rt } {
         g.icons.push((f.owner.pid, i))
     }
 }
-fn Glass.icon(g: Glass, pid: i32) -> Option<Obj> { let found: Option<Obj> = .None; for (p, i) in g.icons { if p == pid { found = .Some(i) } }; found }
+/// The last look with its icons, to be saved at `path`, or nothing before the first look.
+pub fn Glass.last_look(g: Glass, path: str) -> Option<Job> needs { Rt } {
+    if !g.reel.has_look() { return .None }
+    for (_, i) in g.icons { let _ = Rt.retain(i) }
+    .Some(Job { path: path.clone(), reel: g.reel.clone(), icons: g.icons.clone(), wave: g.scene.wave })
+}
+pub fn Glass.has_look(g: Glass) -> bool { g.reel.has_look() }
 
 fn subject(f: Found) -> anatomy.Subject { if f.owner.pid == 0 { .Nothing } else { .App { pid: f.owner.pid, title: f.name.clone() } } }
 
@@ -140,6 +146,7 @@ fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) 
     g.looked = 0
     g.scene.wave = if g.reduced { 0.0 } else { 1.0 }
     g.anatomy.open(move over, g.reduced)
+    g.reel.begin(g.anatomy)
     g.heard = (0, 0)
     g.sounds.play(.Open)
     if cause is .Key {
@@ -219,7 +226,9 @@ fn Glass.follow(mut g: Glass, now: f64, w: Wires) needs { Keys, Os, Rt } {
     if !ready { return }
     if std.mem.replace(mut g.other, .None) is .Some((f, _)) {
         g.watch(f, w)
-        g.anatomy.swap(subject(f))
+        let s = subject(f)
+        g.reel.swap(s)
+        g.anatomy.swap(move s)
     }
 }
 
@@ -235,7 +244,9 @@ fn Glass.listen(mut g: Glass) needs { Audio, Os } {
 pub fn Glass.draw(mut g: Glass, w: Wires) needs { Audio, Base, Ct, Keys, Kit, Mtl, Os, Post, Rt, Win } {
     let now = Os.now()
     let opened = match g.state { .Open { since, .. } => since, .Frozen { since, .. } => since, .Closing { opened, .. } => opened, _ => return }
-    while w.snapshots.try_recv() is .Ok(s) { g.anatomy.take(move s) }
+    // The recording ends where the glass freezes or closes.
+    let filming = g.state is .Open { .. }
+    while w.snapshots.try_recv() is .Ok(s) { if filming { g.reel.take(s) }; g.anatomy.take(move s) }
     let times = g.overlay.times()
     // The first frame is drawn before the display link runs, so there is no interval before its first tick.
     let tick = match times { .Some(t) => t.0, .None => 0.0 }
@@ -244,11 +255,13 @@ pub fn Glass.draw(mut g: Glass, w: Wires) needs { Audio, Base, Ct, Keys, Kit, Mt
     g.place = g.goal(now - opened)
     if g.path is .Tour(_) { g.count_stop(now - opened) }
     if g.state is .Frozen { .. } { g.hover() }
-    g.anatomy.step(std.num.clamp(gap, 0.0, LONGEST_STEP), g.place.x, g.place.y)
+    let dt = std.num.clamp(gap, 0.0, LONGEST_STEP)
+    if filming { g.reel.step(dt, g.place.x, g.place.y) }
+    g.anatomy.step(dt, g.place.x, g.place.y)
     g.listen()
     g.anatomy.frame(mut g.scene.frame)
     g.scene.t = g.anatomy.beatclock
-    g.scene.icon = g.icon(g.anatomy.drawn())
+    g.scene.icon = icon_for(g.icons, g.anatomy.drawn())
     let size = g.size(now)
     g.overlay.show(g.renderer, g.place, size, g.scene, g.anatomy.labels)
     let done = Os.now()

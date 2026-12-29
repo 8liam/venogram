@@ -1,11 +1,11 @@
 #!/bin/sh
 # Usage: scripts/check-screen.sh CHECK...   Runs on-screen checks one after another. Without a name it lists them.
 # Every check covers the display with synthetic windows, waits until nobody has touched the Mac for 30 seconds, and has a
-# watchdog. The life check needs ffmpeg. Pictures go to $SHOTS (default /tmp/venogram-shots), never into the repo. Build first with scripts/build.sh.
+# watchdog. The life and clip checks need ffmpeg. Pictures go to $SHOTS (default /tmp/venogram-shots), never into the repo. Build first with scripts/build.sh.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); run=/tmp/venogram-run; shots=${SHOTS:-/tmp/venogram-shots}
 app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=; mute=--quiet; synthetic=
-all="orbit idle rest fallback split hold kill life freeze"
+all="orbit idle rest fallback split hold kill life freeze clip"
 [ $# -gt 0 ] || { echo "checks: $all"; exit 0; }
 mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
@@ -58,6 +58,13 @@ freeze)
         move=500,660 down wait=900 click up wait=300 move=900,660 wait=100 click wait=500 move=500,660 down wait=900 click up wait=400 down wait=300 up >/dev/null; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish freeze; grants freeze
     say "freeze closes with the cross, a click outside and the key" "$(is "$(get opens) == 3 && $(get freezes) == 3")" "(opened $(get opens), frozen $(get freezes))"
     say "freeze leaves only the click outside to the stage" "$([ "$clicks" = 900,420 ] && echo ok || echo no)" "($clicks)" ;;
+clip)
+    # The last look at a process that opens a file and a connection meanwhile, written as a video while the glass is shut.
+    rm -f "$run/clip.mp4"; synthetic 0.3; stage 6; start --clip "$run/clip.mp4" --seconds 4 --pid $synthetic; sleep 2; echo more >&3; finish clip; grants clip
+    probe=$(ffprobe -v error -count_frames -select_streams v -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_frames -of csv=p=0 "$run/clip.mp4"); n=$(get clip_frames)
+    say "clip is H.264, 1080 by 1080, 60 frames a second" "$([ "$probe" = "h264,1080,1080,60/1,$n" ] && echo ok || echo no)" "($probe)"
+    say "clip holds the whole look" "$(is "$n >= 205 && $n <= 225")" "($n frames)"
+    for t in 0.10 1.4 3.3; do ffmpeg -v error -y -ss $t -i "$run/clip.mp4" -frames:v 1 "$shots/clip-$t.png"; done ;;
 fallback)
     stage 7; start --at 500 420 --seconds 3 --fallback; sleep 1.2; shot fallback 200,360,600,600; finish fallback
     say "fallback draws its own film" "$(is "\"$(get live)\" == \"false\" && $(get frames) > 100")" "(see $shots/fallback.png)" ;;

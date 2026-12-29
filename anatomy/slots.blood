@@ -24,7 +24,9 @@ const L_SIDE: u64 = 34
 const L_HINT: u64 = 37
 pub const L_CARD: u64 = 38
 pub const CARD_LINES: u64 = 12
-const LABELS: u64 = 50
+/// The app's name, for the corner of a clip. Nothing else draws it.
+pub const L_BRAND: u64 = 50
+const LABELS: u64 = 51
 
 /// When each kind of item first shows, how far apart they start, and how long after the start of its link the node comes.
 const PROC_START: f64 = 0.10
@@ -99,6 +101,7 @@ pub fn Anatomy.new() -> Anatomy {
         let face: Face = if i == L_TITLE { .Title } else if i >= L_FILE && i < L_FOLDER || i >= L_SERVER && i < L_DETAIL || i == L_CARD { .Strong } else if i < L_FILE || i >= L_MIDDLE && i < L_SIDE { .Body } else { .Small }
         labels.push(Text { face, text: "", rev: 0 })
     }
+    labels[L_BRAND].text = "Venogram"
     Anatomy {
         labels, subject: .Nothing, next: .None, waiting: .None, exit: .Staying
         now: 0.0, beatclock: 0.0, reduced: false, trail: Trail { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0 }, fresh_trail: true, gx: 0.0, gy: 0.0

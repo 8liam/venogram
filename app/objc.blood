@@ -33,7 +33,8 @@ pub shareable extern service Rt {
 /// The default search order of `dlsym`.
 pub const ANYWHERE: i64 = -2
 
-pub extern service Os {
+/// Clocks, the graphics card and what the person has granted. Any thread may ask.
+pub shareable extern service Os {
     fn screen_ok() -> bool = "CGPreflightScreenCaptureAccess"
     fn ax_ok() -> bool = "AXIsProcessTrusted"
     fn listen_ok() -> bool = "CGPreflightListenEventAccess"

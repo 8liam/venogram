@@ -301,3 +301,34 @@ test "a card says what it is about and nothing more" {
     assert known[0] == "Amazon AWS network" && known[2] == "3 connections from Networking"
     assert known[3] == "This address is in a range Amazon" && known.len() == 8
 }
+
+test "a reel plays back what was seen, also after more than eight seconds" {
+    for seconds in [3.0f64, 11.0] {
+        let live = opened("Sample")
+        let r = Reel.new()
+        r.begin(live)
+        let shown = Frame.new()
+        for i in 0..(seconds * 60.0).to_u64() {
+            let t = i.to_f64() / 60.0
+            if i % 30 == 0 { let s = sample(t, 4 + i / 200, 3 + i / 100, 2 + i / 150); r.take(s); live.take(move s) }
+            let (x, y) = (300.0f64 + 90.0 * std.f64.sin(t), 200.0f64)
+            live.step(1.0 / 60.0, x, y)
+            r.step(1.0 / 60.0, x, y)
+            if i == 200 { r.swap(.App { pid: 7, title: "Again" }); live.swap(.App { pid: 7, title: "Again" }) }
+        }
+        live.frame(mut shown)
+        assert std.f64.abs(r.length() - std.num.min(seconds, REEL_SECONDS)) < 0.02
+        let .Some(p) = r.play() else { assert false; return }
+        let frames = std.f64.round(r.length() * 60.0).to_u64()
+        for _ in 0..frames { p.advance(1.0 / 60.0) }
+        assert std.f64.abs(p.age - seconds) < 0.001
+        let again = Frame.new()
+        p.anatomy.frame(mut again)
+        assert again.words.len() == shown.words.len() && again.links.len() == shown.links.len()
+        for i in 0..again.links.len() { for k in 0..16 { assert std.f64.abs((again.links[i].v[k] - shown.links[i].v[k]).to_f64()) < 0.01 } }
+        // At another rate it ends in the same place.
+        let .Some(q) = r.play() else { assert false; return }
+        for _ in 0..frames / 2 { q.advance(1.0 / 30.0) }
+        assert std.f64.abs(q.age - seconds) < 0.02
+    }
+}

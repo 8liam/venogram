@@ -17,6 +17,8 @@ fn dump(opts: Options, table: str, w: Wires) -> bool needs { Os, std.Unsafe, std
     try { std.sys.write_text(opts.out, vitals.dump(opts.pid, s, table))?; true } catch { std.sys.IoError { .. } => false }
 }
 
+/// Time that a check may spend on writing its clip.
+const CLIP_WAIT: f64 = 60.0
 /// Time left at the end of a check for the glass to shut.
 const SHUT_BEFORE: f64 = 0.35
 const RUN_LOOP_MODE: str = "kCFRunLoopDefaultMode"
@@ -40,17 +42,22 @@ fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, 
     let watching = watch_keys()
     g.stats.note("keys_watched=$watching")
     let end = if opts.seconds > 0.0 { start + opts.seconds } else { FOREVER }
+    let writing = false
     g.stats.begin()
     if opts.mode != Mode.Normal {
         let d = g.overlay.first_display()
-        g.path = match opts.mode { .At => .Still(opts.at), .Tour => .Tour(stops(Fields.new(), d.h, 0, MOST_STOPS)), _ => .Orbit(d) }
+        g.path = match opts.mode { .At => .Still(opts.at), .Clip => .Still(d.middle()), .Tour => .Tour(stops(Fields.new(), d.h, 0, MOST_STOPS)), _ => .Orbit(d) }
         let now = Os.now()
         g.run(now, end - SHUT_BEFORE, w)
         g.draw(w)
+        if opts.mode == Mode.Clip { end += CLIP_WAIT }
     }
     while true {
         let now = Os.now()
-        if now >= end || opts.mode != Mode.Normal && g.is_shut() { break }
+        if opts.mode == Mode.Clip && g.is_shut() && !writing {
+            if g.last_look(opts.out) is .Some(j) { writing = w.clips.try_send(j) is .Ok(_) }
+        }
+        if now >= end || opts.mode != Mode.Normal && g.is_shut() && !writing { break }
         let pool = Rt.pool_push()
         let sleep = std.num.min(end - now, g.patience(now) ?? FOREVER)
         let until = if sleep == FOREVER { Kit.future(Kit.c_date()) } else { Kit.soon(Kit.c_date(), sleep) }
@@ -66,6 +73,7 @@ fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, 
                 .Some(.Tick) => due = true,
                 .Some(.Screens) => { g.shut(w); g.overlay.rebuild(renderer) },
                 .Some(.Click) => g.click_outside(),
+                .Some(.Clip(frames)) => { writing = false; g.stats.note("clip_frames=$frames"); if opts.mode == Mode.Clip { end = now } },
                 .Some(_) => (),
                 .None => if !g.take_event(ev, w) { Kit.send_event(app, ev) },
             }
@@ -81,7 +89,7 @@ fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, 
 }
 
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Mouse, Point, Audio, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
+    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Mouse, Point, Audio, Film, Pic, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
         let opts = Options.read(std.os.args())
         let pool = Rt.pool_push()
         let app = Post.shared_app(Post.c_app())
@@ -93,7 +101,8 @@ pub fn main() -> u8 {
         let .Some(renderer) = Renderer.new() else { return 4 }
         let orders: std.sync.Channel<model.Order> = std.sync.Channel.new<model.Order>(8)
         let asks: std.sync.Channel<Ask> = std.sync.Channel.new<Ask>(8)
-        let w = Wires { orders: orders.sink(), snapshots: std.sync.Channel.new<model.Snapshot>(2), asks: asks.sink(), finds: std.sync.Channel.new<Found>(4) }
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(1)
+        let w = Wires { orders: orders.sink(), snapshots: std.sync.Channel.new<model.Snapshot>(2), asks: asks.sink(), finds: std.sync.Channel.new<Found>(4), clips: jobs.sink() }
         let flow_orders: std.sync.Channel<vitals.FlowOrder> = std.sync.Channel.new<vitals.FlowOrder>(8)
         let flow_samples: std.sync.Channel<vitals.FlowSample> = std.sync.Channel.new<vitals.FlowSample>(2)
         let (to_flows, from_flows, to_main, from_scout) = (flow_orders.sink(), flow_samples.sink(), w.snapshots.sink(), w.finds.sink())
@@ -102,10 +111,13 @@ pub fn main() -> u8 {
             let flows = fork { provide { pty.PtySys, std.os.Libc } { vitals.read_flows(flow_orders, from_flows) } }
             let sampler = fork { vitals.sample(orders, to_flows, flow_samples, to_main, table) }
             let helper = fork { scout(asks, from_scout, renderer.dev) }
+            let cutter = fork { cut_clips(jobs, renderer) }
             let ok = true
             if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, resources, renderer, app, start, w)) }
             let _ = w.orders.send(.Quit)
             std.sync.Sink.close(w.asks)
+            std.sync.Sink.close(w.clips)
+            std.tasks.Task.join_ok(move cutter)
             std.tasks.Task.join_ok(move helper)
             std.tasks.Task.join_ok(move sampler)
             std.tasks.Task.join_ok(move flows)
@@ -115,7 +127,9 @@ pub fn main() -> u8 {
         std.sync.Sink.release(move to_flows)
         std.sync.Sink.release(move to_main)
         std.sync.Sink.release(move from_scout)
-        let Wires { orders: to_sampler, snapshots, asks: to_scout, finds } = move w
+        let Wires { orders: to_sampler, snapshots, asks: to_scout, finds, clips: to_cutter } = move w
+        std.sync.Sink.release(move to_cutter)
+        std.sync.Channel.release(move jobs)
         std.sync.Sink.release(move to_scout)
         std.sync.Channel.release(move finds)
         std.sync.Channel.release(move asks)
