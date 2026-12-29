@@ -65,14 +65,16 @@ pub struct Glass {
     /// The last question to the scout, and when it was asked.
     asked: (i64, f64)
     place: Pt, pub home: Pt, last: f64, reduced: bool, stop: u64
+    /// `--reduced` asks for reduced motion whatever the Mac is set to.
+    always_reduced: bool
 }
 
-pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds, fixed: i32) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
+pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds, fixed: i32, always_reduced: bool) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
     Glass {
         renderer, overlay: move overlay, anatomy: anatomy.Anatomy.new(), scene: Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: 1.0 }
         state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], reel: anatomy.Reel.new(), cursor: Cursor.new(), stats: Stats.new(), sounds: move sounds, heard: (0, 0), hand: Hand.new(), wants_clip: false, pulsed: .None
         fixed, me: std.os.current_pid().to_i32(), under: Owner { window: 0, pid: 0, layer: 0 }, other: .None, looked: 0, asked: (0, 0.0)
-        place: Pt { x: 0.0, y: 0.0 }, home: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0
+        place: Pt { x: 0.0, y: 0.0 }, home: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0, always_reduced
     }
 }
 
@@ -153,7 +155,7 @@ pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Audio, Ba
 
 fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) needs { Audio, Desk, Os, Point, Rt, Win } {
     g.stats.opens += 1
-    g.reduced = reduced_motion()
+    g.reduced = g.always_reduced || reduced_motion()
     g.state = .Open { since: now, cause }
     g.last = 0.0
     g.looked = 0

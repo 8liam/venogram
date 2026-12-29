@@ -39,7 +39,7 @@ fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, 
     let mode = kept(RUN_LOOP_MODE)
     let past = Kit.past(Kit.c_date())
     let _ = Rt.retain(past)
-    let g = Glass.new(renderer, Overlay.new(target, mode, opts.fallback, opts.split), Sounds.new(resources, !opts.quiet), opts.pid)
+    let g = Glass.new(renderer, Overlay.new(target, mode, opts.fallback, opts.split), Sounds.new(resources, !opts.quiet), opts.pid, opts.reduced)
     g.overlay.rebuild(renderer)
     Kit.observe(Kit.center(Kit.c_notes()), target, Rt.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), .None)
     let watching = watch_keys()

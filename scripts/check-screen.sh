@@ -5,7 +5,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); run=/tmp/venogram-run; shots=${SHOTS:-/tmp/venogram-shots}
 app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=; mute=--quiet; synthetic=
-all="orbit idle rest fallback split hold kill stuck life freeze clip menu welcome"
+all="orbit full reduced idle rest fallback split hold kill stuck life freeze clip menu welcome"
 [ $# -gt 0 ] || { echo "checks: $all"; exit 0; }
 mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
@@ -46,6 +46,16 @@ orbit)
     # The lookup starts after the frame is on its way, so it only has to end before the next one.
     say "orbit window lookup" "$(is "$(get lookup_ms_p99) < 12")" "(p50 $(get lookup_ms_p50), p99 $(get lookup_ms_p99) ms)"
     say "orbit names the stage" "$(grep -q "last_under pid=$stage layer=901" "$run/log" && echo ok || echo no)" ;;
+full)
+    # The glass is up while another app goes full screen, which moves the display to a new Space.
+    start --orbit --seconds 9; sleep 0.5; open -n /tmp/venogram-stage/Full.app --args 5; sleep 3.6; shot full 300,240,1200,800; finish full; grants full
+    say "full crossing misses" "$(is "$(get missed) <= 2 && $(get intervals) > 480")" "($(get missed) of $(get intervals), longest $(get gap_ms_max) ms, see $shots/full.png)"
+    i=0; while pgrep -x Full >/dev/null && [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done ;;
+reduced)
+    # Nothing grows or swings: things only fade.
+    synthetic 0.3; stage 11; rm -f "$shots/reduced.mov"; screencapture -x -v -V 8 -R200,360,600,600 "$shots/reduced.mov" & film=$!
+    sleep 1.2; start --at 500 420 --seconds 3.6 --pid $synthetic --reduced; sleep 1.7; echo more >&3; finish reduced; wait $film; kill $synthetic; synthetic=; exec 3>&-
+    say "reduced contact sheet" "$("$root/scripts/contact-sheet.py" "$shots/reduced.mov" "$shots/reduced.png" | cut -d' ' -f1)" "(reduced $(get reduced), see $shots/reduced.png)" ;;
 idle)
     # Measured from the sixth second on: starting up is not rest.
     start --seconds 15; sleep 6; share=$("$root/scripts/cpu-share.py" "$pid" 7); finish idle
