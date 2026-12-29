@@ -19,7 +19,7 @@ fn Button.x(b: Button) -> f64 { match b { .Save => -BUTTON_X, .Close => BUTTON_X
 fn Anatomy.card_text(a: Anatomy, s: Spot) -> Vec<str> {
     match s {
         .Proc(i) => {
-            for p in a.snap.procs { if p.id == a.nodes[i].id { return process_card(p, if i == 0 { a.snap_title() } else { p.name.clone() }) } }
+            for p in a.snap.procs { if p.id == a.nodes[i].id { return process_card(p, if i == 0 && !a.snap_title().is_empty() { a.snap_title() } else { p.name.clone() }) } }
             []
         },
         .File(i) => {

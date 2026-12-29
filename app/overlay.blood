@@ -80,7 +80,7 @@ pub fn Overlay.new(target: Obj, mode: Obj, fallback: bool, split: bool) -> Overl
 }
 
 /// Makes a panel for every display as they are now, and drops the old ones.
-pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Back, Base, Ct, Kit, Rt, Win } {
+pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Audio, Back, Base, Ct, Keys, Kit, Os, Post, Rt, Win } {
     for i in 0..o.panes.len() {
         Win.invalidate(o.panes[i].link)
         Rt.release(o.panes[i].link)
@@ -177,6 +177,9 @@ pub fn Overlay.catch_mouse(mut o: Overlay, on: bool) needs { Win } {
     o.catching = on
     for p in o.panes { Win.set_ignores_mouse(p.win, !on) }
 }
+
+/// Whether `window` is one of the panels.
+pub fn Overlay.owns(o: Overlay, window: i64) -> bool { for p in o.panes { if p.number == window { return true } }; false }
 
 /// Draws the glass at `at`, `open` times its size, on every display that it touches.
 pub fn Overlay.show(mut o: Overlay, r: Renderer, at: Pt, open: f64, s: Scene, labels: Vec<anatomy.Text>) needs { Base, Ct, Mtl, Rt, Win } {

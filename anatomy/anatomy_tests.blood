@@ -290,3 +290,14 @@ test "reduced motion shows links whole and draws no rings" {
     for l in f.links { assert l.v[12] == 1.0 }
     for d in f.dots { assert d.v[13] == 0.0 }
 }
+
+test "a card says what it is about and nothing more" {
+    let p = process_card(model.Proc { pid: 41, name: "Renderer", cpu: 0.22, memory: 312 * 1048576, link: .Responsible, ..proc(5, 1, 0.0) }, "Renderer")
+    assert p == ["Renderer", "Pid 41", "CPU 22%  312 MB", "Working for this app, according to macOS", "/Applications/Sample.app/Worker5"]
+    assert file_card(file(3, 1), "Renderer") == ["note 3.txt", "/tmp/Folder 3/note 3.txt", "Open in Renderer"]
+    let bare = server_card(model.Server { count: 1, ..server(9, 1, 4000.0) }, "Networking")
+    assert bare == ["198.51.100.9", "198.51.100.9, port 443, TCP", "1 connection from Networking", "In 4 KB/s, out 4 KB/s", "Shows where it connects, not what it", "sends."]
+    let known = server_card(model.Server { label: .Network("Amazon AWS"), count: 3, ..server(9, 1, -1.0) }, "Networking")
+    assert known[0] == "Amazon AWS network" && known[2] == "3 connections from Networking"
+    assert known[3] == "This address is in a range Amazon" && known.len() == 8
+}

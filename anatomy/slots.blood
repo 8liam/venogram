@@ -158,6 +158,8 @@ pub fn Anatomy.pid(a: Anatomy) -> i32 { match a.next { .Some(s) => s.pid(), .Non
 
 /// The pid of the app that is drawn now. 0 means none.
 pub fn Anatomy.drawn(a: Anatomy) -> i32 { a.subject.pid() }
+/// Whether the first look at the app has arrived.
+pub fn Anatomy.has_data(a: Anatomy) -> bool { a.taken }
 /// How many processes, files and servers are known.
 pub fn Anatomy.known(a: Anatomy) -> (u64, u64, u64) { (a.snap.procs.len(), a.snap.files.len(), a.snap.servers.len()) }
 
@@ -230,6 +232,9 @@ pub fn Anatomy.take(mut a: Anatomy, move s: model.Snapshot) {
     if s.notes.contains(model.Note.Gone) {
         a.gone = .Some(a.now)
         a.set(L_STATS, SAY_QUIT.clone())
+        // Nothing beats and nothing flows any more.
+        for i in 0..a.nodes.len() { a.nodes[i].want_cpu = 0.0 }
+        for i in 0..a.veins.len() { a.veins[i].sent = 0.0; a.veins[i].got = 0.0 }
         return
     }
     let dt = if !a.taken || s.at_ns <= a.snap.at_ns { 0.0 } else { (s.at_ns - a.snap.at_ns).to_f64() / 1_000_000_000.0 }
@@ -507,6 +512,8 @@ fn Anatomy.write_foot(mut a: Anatomy) {
     a.set(L_FOOT, counts(p, f, s))
 }
 
+/// Whether the first look at the app has arrived.
+pub fn Anatomy.is_known(a: Anatomy) -> bool { a.taken }
 /// How many processes, files and servers are known and not in the picture.
 pub fn Anatomy.hidden(a: Anatomy) -> (u64, u64, u64) {
     let (p, f, s): (u64, u64, u64) = (0, 0, 0)

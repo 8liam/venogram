@@ -8,15 +8,18 @@ const PAUSE: f64 = 0.25
 
 pub struct Stats {
     gaps: Vec<f64>, work: Vec<f64>, look: Vec<f64>, slack: Vec<f64>
-    pub wakes: u64, pub opens: u64, pub cancelled: u64, pub freezes: u64, lines: str
+    pub wakes: u64, pub wakes_at_rest: u64, pub opens: u64, pub cancelled: u64, pub freezes: u64, lines: str
     begun: f64, cpu: f64
 }
 pub fn Stats.new() -> Stats needs { Os, Rt } {
     Stats {
         gaps: Vec.with_capacity<f64>(SAMPLES), work: Vec.with_capacity<f64>(SAMPLES), look: Vec.with_capacity<f64>(SAMPLES), slack: Vec.with_capacity<f64>(SAMPLES)
-        wakes: 0, opens: 0, cancelled: 0, freezes: 0, lines: "", begun: Os.now(), cpu: cpu_seconds()
+        wakes: 0, wakes_at_rest: 0, opens: 0, cancelled: 0, freezes: 0, lines: "", begun: Os.now(), cpu: cpu_seconds()
     }
 }
+
+/// Starts the clock. What the app does before it is ready does not count as rest or as work.
+pub fn Stats.begin(mut s: Stats) needs { Os, Rt } { s.begun = Os.now(); s.cpu = cpu_seconds() }
 
 fn keep(mut v: Vec<f64>, x: f64) { if v.len() < SAMPLES { v.push(x) } }
 /// One frame: the time since the last one, the time it took, and what was left before the display needed it.
@@ -44,7 +47,7 @@ pub fn Stats.report(s: Stats, hz: f64) -> str needs { Os, Rt } {
     for x in slack { if x < 0.0 { late += 1 } }
     let out = "frames=${s.work.len()} intervals=${gaps.len()} missed=$missed late=$late gap_ms_p50=${ms(gaps, 50)} gap_ms_max=${ms(gaps, 100)}\n"
     out.push("frame_ms_p50=${ms(work, 50)} frame_ms_p99=${ms(work, 99)} frame_ms_max=${ms(work, 100)} lookup_ms_p50=${ms(look, 50)} lookup_ms_p99=${ms(look, 99)} lookup_ms_max=${ms(look, 100)}\n")
-    out.push("opens=${s.opens} cancelled=${s.cancelled} freezes=${s.freezes} wakes=${s.wakes} seconds=${std.f64.round(took * 100.0) / 100.0} cpu_percent=${std.f64.round(cpu / took * 100000.0) / 1000.0}\n")
+    out.push("opens=${s.opens} cancelled=${s.cancelled} freezes=${s.freezes} wakes=${s.wakes} wakes_at_rest=${s.wakes_at_rest} seconds=${std.f64.round(took * 100.0) / 100.0} cpu_percent=${std.f64.round(cpu / took * 100000.0) / 1000.0}\n")
     out.push(s.lines)
     out
 }

@@ -29,17 +29,18 @@ const ACCESSORY: i64 = 1
 const MOST_STOPS: u64 = 8
 
 /// Handles events until the time is up or the person quits. Returns the report for the log.
-fn run(opts: Options, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str needs { Back, Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.Unsafe } {
+fn run(opts: Options, resources: str, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str needs { Audio, Back, Base, Ct, Desk, Keys, Kit, Mouse, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.Unsafe, std.sys.Clock } {
     let .Some(target) = make_target() else { return "no target\n" }
     let mode = kept(RUN_LOOP_MODE)
     let past = Kit.past(Kit.c_date())
     let _ = Rt.retain(past)
-    let g = Glass.new(renderer, Overlay.new(target, mode, opts.fallback, opts.split), opts.pid)
+    let g = Glass.new(renderer, Overlay.new(target, mode, opts.fallback, opts.split), Sounds.new(resources, !opts.quiet), opts.pid)
     g.overlay.rebuild(renderer)
     Kit.observe(Kit.center(Kit.c_notes()), target, Rt.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), .None)
     let watching = watch_keys()
     g.stats.note("keys_watched=$watching")
     let end = if opts.seconds > 0.0 { start + opts.seconds } else { FOREVER }
+    g.stats.begin()
     if opts.mode != Mode.Normal {
         let d = g.overlay.first_display()
         g.path = match opts.mode { .At => .Still(opts.at), .Tour => .Tour(stops(Fields.new(), d.h, 0, MOST_STOPS)), _ => .Orbit(d) }
@@ -60,11 +61,13 @@ fn run(opts: Options, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str
         loop (e: Option<Obj> = first) {
             let .Some(ev) = e else { break }
             g.stats.wakes += 1
+            if g.is_shut() { g.stats.wakes_at_rest += 1 }
             match wake_of(ev) {
                 .Some(.Tick) => due = true,
                 .Some(.Screens) => { g.shut(w); g.overlay.rebuild(renderer) },
+                .Some(.Click) => g.click_outside(),
                 .Some(_) => (),
-                .None => Kit.send_event(app, ev),
+                .None => if !g.take_event(ev, w) { Kit.send_event(app, ev) },
             }
             continue(Kit.next_event(app, ANY_EVENT, past, mode, true))
         }
@@ -78,14 +81,15 @@ fn run(opts: Options, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str
 }
 
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Point, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
+    provide { std.Unsafe } { provide { std.sys.Host, Base, Post, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Keys, Mouse, Point, Audio, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
         let opts = Options.read(std.os.args())
         let pool = Rt.pool_push()
         let app = Post.shared_app(Post.c_app())
         let _ = Kit.set_policy(app, ACCESSORY)
         Kit.finish_launching(app)
         let start = Os.now()
-        let table = std.sys.Fs.read_text("${text_of(.Some(Base.resource_path(Base.main_bundle(Base.c_bundle()))))}/ranges.tsv") ?? ""
+        let resources = text_of(.Some(Base.resource_path(Base.main_bundle(Base.c_bundle()))))
+        let table = std.sys.Fs.read_text("$resources/ranges.tsv") ?? ""
         let .Some(renderer) = Renderer.new() else { return 4 }
         let orders: std.sync.Channel<model.Order> = std.sync.Channel.new<model.Order>(8)
         let asks: std.sync.Channel<Ask> = std.sync.Channel.new<Ask>(8)
@@ -99,7 +103,7 @@ pub fn main() -> u8 {
             let sampler = fork { vitals.sample(orders, to_flows, flow_samples, to_main, table) }
             let helper = fork { scout(asks, from_scout, renderer.dev) }
             let ok = true
-            if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, renderer, app, start, w)) }
+            if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, resources, renderer, app, start, w)) }
             let _ = w.orders.send(.Quit)
             std.sync.Sink.close(w.asks)
             std.tasks.Task.join_ok(move helper)

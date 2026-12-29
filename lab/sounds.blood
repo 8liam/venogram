@@ -1,0 +1,94 @@
+/// Makes the four sounds of the app from a few sines each and writes them as 48 kHz, 16 bit, mono WAV.
+namespace lab
+
+const RATE: f64 = 48000.0
+
+/// One decaying sine. `glide` multiplies the pitch over the length of the note.
+@derive(Copy) struct Partial { hz: f64, gain: f64, attack: f64, decay: f64, glide: f64 }
+struct Voice { tone: venogram.Tone, secs: f64, peak_db: f64, partials: Vec<Partial> }
+
+fn voices() -> Vec<Voice> {
+    [
+        Voice { tone: .Open, secs: 0.42, peak_db: -16.0, partials: [
+            Partial { hz: 1318.5, gain: 1.0, attack: 0.004, decay: 0.085, glide: 1.0 },
+            Partial { hz: 1979.0, gain: 0.55, attack: 0.012, decay: 0.110, glide: 1.0 },
+            Partial { hz: 3514.0, gain: 0.16, attack: 0.002, decay: 0.040, glide: 1.0 },
+            Partial { hz: 98.0, gain: 0.80, attack: 0.030, decay: 0.090, glide: 1.35 },
+        ] },
+        Voice { tone: .Close, secs: 0.24, peak_db: -20.0, partials: [
+            Partial { hz: 987.8, gain: 1.0, attack: 0.003, decay: 0.050, glide: 0.94 },
+            Partial { hz: 1482.0, gain: 0.35, attack: 0.003, decay: 0.035, glide: 0.94 },
+            Partial { hz: 123.0, gain: 0.60, attack: 0.006, decay: 0.050, glide: 0.70 },
+        ] },
+        Voice { tone: .Vein, secs: 0.30, peak_db: -27.0, partials: [
+            Partial { hz: 659.3, gain: 1.0, attack: 0.006, decay: 0.080, glide: 1.0 },
+            Partial { hz: 1321.0, gain: 0.30, attack: 0.004, decay: 0.045, glide: 1.0 },
+        ] },
+        Voice { tone: .File, secs: 0.09, peak_db: -31.0, partials: [
+            Partial { hz: 2093.0, gain: 1.0, attack: 0.001, decay: 0.014, glide: 1.0 },
+            Partial { hz: 3140.0, gain: 0.30, attack: 0.001, decay: 0.008, glide: 1.0 },
+        ] },
+    ]
+}
+
+fn render(v: Voice) -> Vec<f64> {
+    let n = (v.secs * RATE).to_u64()
+    let out: Vec<f64> = Vec.filled<f64>(n, 0.0)
+    for p in v.partials {
+        let phase: f64 = 0.0
+        for i in 0..n {
+            let t = i.to_f64() / RATE
+            phase += p.hz * std.f64.pow(p.glide, t / v.secs) / RATE
+            let rise = std.num.min(1.0, t / p.attack)
+            out[i] += std.f64.sin(phase * 6.283185307179586) * p.gain * rise * std.f64.exp(-t / p.decay)
+        }
+    }
+    let top: f64 = 0.0
+    for x in out { top = std.num.max(top, std.f64.abs(x)) }
+    let k = std.f64.pow(10.0, v.peak_db / 20.0) / top
+    // The last 10 ms fade to nothing, so the end never clicks.
+    for i in 0..n { out[i] = out[i] * k * std.num.min(1.0, (n - i).to_f64() / 480.0) }
+    out
+}
+
+fn wav(x: Vec<f64>) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    let bytes = x.len() * 2
+    b.push_str("RIFF")
+    put32(mut b, 36 + bytes)
+    b.push_str("WAVEfmt ")
+    put32(mut b, 16)
+    put16(mut b, 1)
+    put16(mut b, 1)
+    put32(mut b, RATE.to_u64())
+    put32(mut b, RATE.to_u64() * 2)
+    put16(mut b, 2)
+    put16(mut b, 16)
+    b.push_str("data")
+    put32(mut b, bytes)
+    for v in x { let s = std.f64.round(v * 32767.0).to_i64(); put16(mut b, (if s < 0 { s + 65536 } else { s }).to_u64()) }
+    b
+}
+fn put16(mut b: std.bytes.Bytes, v: u64) { let two: [u8; 2] = [(v & 255).to_u8(), ((v >> 8) & 255).to_u8()]; b.push_bytes(two) }
+fn put32(mut b: std.bytes.Bytes, v: u64) { put16(mut b, v & 65535); put16(mut b, v >> 16) }
+
+/// Writes every sound into `dir`.
+pub fn sounds(dir: str) -> bool needs { std.sys.Fs } {
+    for v in voices() {
+        let ok = try { std.sys.Fs.write("$dir/${v.tone.file()}.wav", wav(render(v)).into_vec())?; true } catch { std.sys.IoError { .. } => false }
+        if !ok { return false }
+    }
+    true
+}
+
+test "every sound has its length and peak and ends in silence" {
+    for v in voices() {
+        let x = render(v)
+        let top: f64 = 0.0
+        for s in x { top = std.num.max(top, std.f64.abs(s)) }
+        assert std.f64.abs(20.0 * std.f64.log10(top) - v.peak_db) < 0.6
+        assert x.len() == (v.secs * RATE).to_u64()
+        assert std.f64.abs(x[x.len() - 1]) < 0.0001
+        assert wav(x).len() == 44 + 2 * x.len()
+    }
+}

@@ -37,14 +37,18 @@ enum State {
     Spent,
     Waiting { since: f64, typed: u32, over: anatomy.Subject },
     Open { since: f64, cause: Cause },
-    Closing { since: f64, opened: f64 },
+    /// A click holds it. `armed` once the key has been let go, because the next press closes it.
+    Frozen { since: f64, armed: bool },
+    Closing { since: f64, opened: f64, to: Way },
 }
+/// Where the glass is while it shrinks.
+@derive(Copy) enum Way { Along, Here }
 /// Where the glass goes.
 pub enum Path { Pointer, Orbit(Rect), Still(Pt), Tour(Vec<Stop>) }
 
 pub struct Glass {
     pub renderer: Renderer, pub overlay: Overlay, pub anatomy: anatomy.Anatomy, scene: Scene, state: State, pub path: Path, pub key: HoldKey
-    fields: Fields, icons: Vec<(i32, Obj)>, cursor: Cursor, pub stats: Stats
+    fields: Fields, icons: Vec<(i32, Obj)>, cursor: Cursor, pub stats: Stats, pub sounds: Sounds, heard: (u64, u64), hand: Hand, pub wants_clip: bool
     /// The pid of `--pid`, or 0 to look under the pointer.
     fixed: i32, me: i32
     under: Owner, other: Option<(Found, f64)>, looked: u64
@@ -53,10 +57,10 @@ pub struct Glass {
     place: Pt, last: f64, reduced: bool, stop: u64
 }
 
-pub fn Glass.new(renderer: Renderer, move overlay: Overlay, fixed: i32) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
+pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds, fixed: i32) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
     Glass {
         renderer, overlay: move overlay, anatomy: anatomy.Anatomy.new(), scene: Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: 1.0 }
-        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], cursor: Cursor.new(), stats: Stats.new()
+        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], cursor: Cursor.new(), stats: Stats.new(), sounds: move sounds, heard: (0, 0), hand: Hand.new(), wants_clip: false
         fixed, me: std.os.current_pid().to_i32(), under: Owner { window: 0, pid: 0, layer: 0 }, other: .None, looked: 0, asked: (0, 0.0)
         place: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0
     }
@@ -64,7 +68,7 @@ pub fn Glass.new(renderer: Renderer, move overlay: Overlay, fixed: i32) -> Glass
 
 pub fn Glass.is_shut(g: Glass) -> bool { g.state is .Shut || g.state is .Spent }
 /// Whether frames are being drawn.
-pub fn Glass.is_showing(g: Glass) -> bool { g.state is .Open { .. } || g.state is .Closing { .. } }
+pub fn Glass.is_showing(g: Glass) -> bool { g.state is .Open { .. } || g.state is .Frozen { .. } || g.state is .Closing { .. } }
 
 /// How long the event loop may sleep, in seconds. Nothing means until something happens.
 pub fn Glass.patience(g: Glass, now: f64) -> Option<f64> {
@@ -97,7 +101,7 @@ fn Glass.aim(mut g: Glass, w: Wires) -> Found needs { Base, Ct, Desk, Keys, Os, 
 }
 
 /// Moves between states. The event loop calls this after every wake.
-pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
+pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Audio, Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
     match g.state {
         .Shut => if g.key.alone() {
             g.place = Kit.mouse(Post.c_event())
@@ -112,14 +116,15 @@ pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Base, Ct, Desk, K
         } else if now - since >= HOLD_DELAY { let s = over.clone(); g.open(now, .Key, move s) },
         .Open { cause, .. } => {
             let over = match cause { .Key => !g.key.down(), .Script(until) => now >= until }
-            if over { g.close(now) }
+            if over { g.close(now, .Along) }
         },
+        .Frozen { since, armed } => if !g.key.down() { g.state = .Frozen { since, armed: true } } else if armed && g.key.alone() { g.close(now, .Here) },
         .Closing { since, .. } => if now - since >= CLOSE_TIME { g.shut(w) },
     }
 }
 
 /// Opens the glass at once, for checks.
-pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
+pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Audio, Base, Ct, Desk, Keys, Kit, Mtl, Os, Point, Post, Rt, Win } {
     g.place = g.goal(0.0)
     let f = g.aim(w)
     // A tour ends with its last stop.
@@ -127,7 +132,7 @@ pub fn Glass.run(mut g: Glass, now: f64, until: f64, w: Wires) needs { Base, Ct,
     g.open(now, .Script(std.num.min(until, last)), subject(f))
 }
 
-fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) needs { Base, Ct, Desk, Mtl, Point, Rt, Win } {
+fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) needs { Audio, Base, Ct, Desk, Mtl, Os, Point, Rt, Win } {
     g.stats.opens += 1
     g.reduced = reduced_motion()
     g.state = .Open { since: now, cause }
@@ -135,22 +140,26 @@ fn Glass.open(mut g: Glass, now: f64, cause: Cause, move over: anatomy.Subject) 
     g.looked = 0
     g.scene.wave = if g.reduced { 0.0 } else { 1.0 }
     g.anatomy.open(move over, g.reduced)
+    g.heard = (0, 0)
+    g.sounds.play(.Open)
     if cause is .Key {
         g.overlay.catch_mouse(true)
         g.cursor.hide(true)
     }
 }
 
-fn Glass.close(mut g: Glass, now: f64) {
-    if g.state is .Open { since, .. } {
-        g.anatomy.close()
-        g.state = .Closing { since: now, opened: since }
-    }
+fn Glass.close(mut g: Glass, now: f64, to: Way) needs { Audio, Keys, Os, Post, Rt } {
+    let since = match g.state { .Open { since, .. } => since, .Frozen { since, .. } => since, _ => return }
+    g.unhand()
+    g.anatomy.close()
+    g.sounds.play(.Close)
+    g.state = .Closing { since: now, opened: since, to }
 }
 
 /// Takes the glass away at once and lets the sampler rest.
-pub fn Glass.shut(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Point, Rt, Win } {
+pub fn Glass.shut(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Point, Post, Rt, Win } {
     if !g.is_showing() { return }
+    g.unhand()
     g.overlay.hide()
     g.cursor.hide(false)
     let _ = w.orders.try_send(.Rest)
@@ -159,6 +168,7 @@ pub fn Glass.shut(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Point, Rt
 
 /// Where the glass wants to be, `t` seconds after it opened.
 fn Glass.goal(g: Glass, t: f64) -> Pt needs { Kit, Post } {
+    if g.state is .Frozen { .. } || g.state is .Closing { to: .Here, .. } { return g.place }
     match g.path {
         .Pointer => Kit.mouse(Post.c_event()),
         .Orbit(r) => Pt { x: r.x + r.w * (0.5 + 0.27 * std.f64.cos(t * 1.1)), y: r.y + r.h * (0.5 + 0.20 * std.f64.sin(t * 1.7)) },
@@ -178,7 +188,8 @@ fn Glass.size(g: Glass, now: f64) -> f64 {
     if g.reduced { return 1.0 }
     match g.state {
         .Open { since, .. } => anatomy.opening(now - since + HEAD_START),
-        .Closing { since, opened } => { let s = anatomy.clamp01((now - since) / CLOSE_TIME); anatomy.opening(now - opened + HEAD_START) * (1.0 - s * s * s) },
+        .Frozen { since, .. } => anatomy.opening(now - since + HEAD_START),
+        .Closing { since, opened, .. } => { let s = anatomy.clamp01((now - since) / CLOSE_TIME); anatomy.opening(now - opened + HEAD_START) * (1.0 - s * s * s) },
         _ => 0.0,
     }
 }
@@ -212,10 +223,18 @@ fn Glass.follow(mut g: Glass, now: f64, w: Wires) needs { Keys, Os, Rt } {
     }
 }
 
+/// Sounds for what has arrived since the last frame.
+fn Glass.listen(mut g: Glass) needs { Audio, Os } {
+    let (files, servers) = (g.anatomy.new_files, g.anatomy.new_servers)
+    if files > g.heard.0 { g.sounds.play(.File) }
+    if servers > g.heard.1 { g.sounds.play(.Vein) }
+    g.heard = (files, servers)
+}
+
 /// Draws one frame.
-pub fn Glass.draw(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Kit, Mtl, Os, Post, Rt, Win } {
+pub fn Glass.draw(mut g: Glass, w: Wires) needs { Audio, Base, Ct, Keys, Kit, Mtl, Os, Post, Rt, Win } {
     let now = Os.now()
-    let opened = match g.state { .Open { since, .. } => since, .Closing { opened, .. } => opened, _ => return }
+    let opened = match g.state { .Open { since, .. } => since, .Frozen { since, .. } => since, .Closing { opened, .. } => opened, _ => return }
     while w.snapshots.try_recv() is .Ok(s) { g.anatomy.take(move s) }
     let times = g.overlay.times()
     // The first frame is drawn before the display link runs, so there is no interval before its first tick.
@@ -224,7 +243,9 @@ pub fn Glass.draw(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Kit, Mtl, Os, 
     g.last = tick
     g.place = g.goal(now - opened)
     if g.path is .Tour(_) { g.count_stop(now - opened) }
+    if g.state is .Frozen { .. } { g.hover() }
     g.anatomy.step(std.num.clamp(gap, 0.0, LONGEST_STEP), g.place.x, g.place.y)
+    g.listen()
     g.anatomy.frame(mut g.scene.frame)
     g.scene.t = g.anatomy.beatclock
     g.scene.icon = g.icon(g.anatomy.drawn())
@@ -247,5 +268,5 @@ fn Glass.count_stop(mut g: Glass, t: f64) {
 
 pub fn Glass.report(g: Glass) -> str needs { Os, Rt } {
     let (p, f, s) = g.anatomy.known()
-    "displays=${g.overlay.describe()} live=${g.overlay.live()} pointer_can_hide=${g.cursor.allowed} reduced=${g.reduced} texts_drawn=${g.overlay.texts_drawn()}\nlast_under pid=${g.under.pid} layer=${g.under.layer} processes=$p files=$f servers=$s\n${g.stats.report(g.overlay.hz())}"
+    "displays=${g.overlay.describe()} live=${g.overlay.live()} pointer_can_hide=${g.cursor.allowed} reduced=${g.reduced} texts_drawn=${g.overlay.texts_drawn()}\nlast_under pid=${g.under.pid} layer=${g.under.layer} processes=$p files=$f servers=$s\n${g.sounds.report()}\n${g.stats.report(g.overlay.hz())}"
 }

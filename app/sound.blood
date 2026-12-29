@@ -1,0 +1,43 @@
+/// The four quiet tones, made at build time by `lab sounds`. See DESIGN.md, Sound.
+namespace venogram
+
+pub extern service Audio {
+    fn load(url: Obj, mut id: u32) -> i32 = "AudioServicesCreateSystemSoundID"
+    fn fire(id: u32) = "AudioServicesPlaySystemSound"
+}
+
+@derive(Copy, Eq) pub enum Tone { Open, Close, Vein, File }
+const EVERY_TONE: [Tone; 4] = [Tone.Open, Tone.Close, Tone.Vein, Tone.File]
+/// Name of the file in the app's Resources, without its ending.
+pub fn Tone.file(t: Tone) -> str { match t { .Open => "open", .Close => "close", .Vein => "vein", .File => "file" } }
+/// Shortest time between two of the same. Many files can open at once.
+fn Tone.spacing(t: Tone) -> f64 { match t { .Vein => 0.25, .File => 0.15, _ => 0.0 } }
+fn Tone.index(t: Tone) -> u64 { match t { .Open => 0, .Close => 1, .Vein => 2, .File => 3 } }
+
+pub struct Sounds { ids: [u32; 4], last: [f64; 4], pub on: bool, played: [u64; 4], longest: f64 }
+
+/// A tone that cannot be loaded stays silent.
+pub fn Sounds.new(folder: str, on: bool) -> Sounds needs { Audio, Base } {
+    let s = Sounds { ids: [0; 4], last: [-1.0; 4], on, played: [0; 4], longest: 0.0 }
+    for t in EVERY_TONE {
+        let id: u32 = 0
+        if Audio.load(Base.file_url(Base.c_url(), ns("$folder/${t.file()}.wav")), mut id) == 0 { s.ids[t.index()] = id }
+    }
+    s
+}
+
+pub fn Sounds.play(mut s: Sounds, t: Tone) needs { Audio, Os } {
+    let i = t.index()
+    let now = Os.now()
+    if !s.on || s.ids[i] == 0 || now - s.last[i] < t.spacing() { return }
+    s.last[i] = now
+    Audio.fire(s.ids[i])
+    s.played[i] += 1
+    s.longest = std.num.max(s.longest, Os.now() - now)
+}
+
+pub fn Sounds.report(s: Sounds) -> str {
+    let loaded: u64 = 0
+    for id in s.ids { if id != 0 { loaded += 1 } }
+    "sounds=${s.on} loaded=$loaded played_open=${s.played[0]} played_close=${s.played[1]} played_vein=${s.played[2]} played_file=${s.played[3]} sound_call_ms_max=${std.f64.round(s.longest * 1e6) / 1000.0}"
+}

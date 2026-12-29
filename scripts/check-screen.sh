@@ -1,11 +1,11 @@
 #!/bin/sh
 # Usage: scripts/check-screen.sh CHECK...   Runs on-screen checks one after another. Without a name it lists them.
 # Every check covers the display with synthetic windows, waits until nobody has touched the Mac for 30 seconds, and has a
-# watchdog. Pictures go to $SHOTS (default /tmp/venogram-shots), never into the repo. Build first with scripts/build.sh.
+# watchdog. The life check needs ffmpeg. Pictures go to $SHOTS (default /tmp/venogram-shots), never into the repo. Build first with scripts/build.sh.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); run=/tmp/venogram-run; shots=${SHOTS:-/tmp/venogram-shots}
-app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=
-all="orbit idle fallback split hold kill"
+app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=; mute=--quiet; synthetic=
+all="orbit idle rest fallback split hold kill life freeze"
 [ $# -gt 0 ] || { echo "checks: $all"; exit 0; }
 mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
@@ -14,8 +14,13 @@ say() { if [ "$2" = ok ]; then echo "PASS $1 ${3:-}"; else echo "FAIL $1 ${3:-}"
 quiet() { i=0; until "$press" wait=0 >/dev/null; do sleep 2; i=$((i+1)); [ $i -lt 60 ] || { echo "SKIP the Mac is in use"; exit 2; }; done; }
 stage() { open -g -n /tmp/venogram-stage/Stage.app --args "$1" solid; sleep 0.8; stage=$(pgrep -nx Stage); }
 # start ARGS...: opens the app with a log and a watchdog for that one process.
-start() { rm -f "$run/log"; open -g -n "$app" --args --log "$run/log" --quiet "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 28; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; }
+start() { rm -f "$run/log"; open -g -n "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 28; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; }
 finish() { i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 280 ]; do sleep 0.1; i=$((i+1)); done; kill $dog 2>/dev/null || true; wait $dog 2>/dev/null || true; [ -s "$run/log" ] || { say "$1 wrote a log" no; return 1; }; }
+# synthetic SHARE: a process with files and loopback connections. A line on descriptor 3 makes it open more of both.
+synthetic() { rm -rf "$run/files" "$run/in"; mkfifo "$run/in"; "$root/scripts/synthetic-app.py" "$run/files" "$1" few < "$run/in" > /dev/null 2>&1 & synthetic=$!; exec 3> "$run/in"; while [ ! -e "$run/files/ready" ]; do sleep 0.1; done; }
+# The same sounds with every sample at zero, so that a check at night wakes nobody. The calls cost the same.
+silence() { python3 -c 'import sys
+for p in sys.argv[1:]: b = open(p, "rb").read(); open(p, "wb").write(b[:44] + bytes(len(b) - 44))' "$app"/Contents/Resources/*.wav; codesign --force --sign - "$app" 2>/dev/null; }
 get() { tr ' ' '\n' < "$run/log" | sed -n "s/^$1=//p" | head -1; }
 is() { awk "BEGIN { exit !($1) }" && echo ok || echo no; }
 shot() { screencapture -x -R"$2" "$shots/$1.png"; }
@@ -34,6 +39,25 @@ idle)
     start --seconds 12; finish idle
     say "idle wakeups" "$(is "$(get wakes) == 0")" "($(get wakes) in $(get seconds) s)"
     say "idle CPU" "$(is "$(get cpu_percent) < 0.1")" "($(get cpu_percent)% of one core)" ;;
+rest)
+    # After a look the sampler rests: nettop ends within 6 seconds and nothing wakes the main thread.
+    stage 6; start --seconds 11; sleep 0.6; "$press" down wait=1500 up >/dev/null; during=$(pgrep -P "$pid" nettop | wc -l); sleep 6; after=$(pgrep -P "$pid" nettop | wc -l); finish rest
+    say "rest ends nettop" "$(is "$during == 1 && $after == 0")" "($((during)) while open, $((after)) six seconds later)"
+    say "rest wakeups" "$(is "$(get wakes_at_rest) < 12")" "($(get wakes_at_rest) in all, with the key and the first press)" ;;
+life)
+    # A look at a process that opens a file and a connection meanwhile, filmed and laid out frame by frame.
+    silence; synthetic 0.3; stage 9; mute=; rm -f "$shots/life.mov"; screencapture -x -v -V 6 -R200,360,600,600 "$shots/life.mov" & film=$!
+    sleep 1.2; start --at 500 420 --seconds 3.6 --pid $synthetic; sleep 1.7; echo more >&3; finish life; mute=--quiet; wait $film; kill $synthetic; synthetic=; exec 3>&-
+    say "life contact sheet" "$("$root/scripts/contact-sheet.py" "$shots/life.mov" "$shots/life.png" | cut -d' ' -f1)" "(see $shots/life.png)"
+    say "life sounds" "$(is "$(get loaded) == 4 && $(get played_open) == 1 && $(get played_close) == 1 && $(get played_vein) == 1 && $(get played_file) >= 1")" "(open $(get played_open), close $(get played_close), vein $(get played_vein), file $(get played_file))"
+    say "life sound call" "$(is "$(get sound_call_ms_max) < 1")" "($(get sound_call_ms_max) ms at most)" ;;
+freeze)
+    # Three frozen looks at a process: closed with the cross, with a click outside, and with the hold key. The glass is centred at 500,660.
+    synthetic 0.3; stage 20; start --seconds 18 --pid $synthetic; sleep 0.6
+    "$press" move=500,660 down wait=1200 click up wait=700 shot="$shots/frozen.png" move=392,626 wait=400 shot="$shots/card-file.png" move=588,666 wait=400 shot="$shots/card-server.png" move=500,600 wait=400 shot="$shots/card-process.png" move=640,827 wait=300 shot="$shots/button.png" click wait=600 \
+        move=500,660 down wait=900 click up wait=300 move=900,660 wait=100 click wait=500 move=500,660 down wait=900 click up wait=400 down wait=300 up >/dev/null; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish freeze; grants freeze
+    say "freeze closes with the cross, a click outside and the key" "$(is "$(get opens) == 3 && $(get freezes) == 3")" "(opened $(get opens), frozen $(get freezes))"
+    say "freeze leaves only the click outside to the stage" "$([ "$clicks" = 900,420 ] && echo ok || echo no)" "($clicks)" ;;
 fallback)
     stage 7; start --at 500 420 --seconds 3 --fallback; sleep 1.2; shot fallback 200,360,600,600; finish fallback
     say "fallback draws its own film" "$(is "\"$(get live)\" == \"false\" && $(get frames) > 100")" "(see $shots/fallback.png)" ;;
@@ -52,5 +76,5 @@ kill)
     stage 8; start --seconds 6; sleep 0.8; "$press" down wait=900 up >/dev/null & sleep 0.7; hidden=$(/tmp/venogram-stage/pointer); kill -9 "$pid"; wait $! 2>/dev/null || true; sleep 0.6
     say "kill the pointer was hidden and came back" "$([ "$hidden" = hidden ] && [ "$(/tmp/venogram-stage/pointer)" = visible ] && echo ok || echo no)" "($hidden, then $(/tmp/venogram-stage/pointer))" ;;
 *) echo "unknown check $check. Checks: $all"; exit 1 ;;
-esac; [ -z "$stage" ] || kill "$stage" 2>/dev/null || true; stage=; done
+esac; [ -z "$stage" ] || kill "$stage" 2>/dev/null || true; stage=; [ -z "$synthetic" ] || kill "$synthetic" 2>/dev/null || true; synthetic=; done
 exit $bad

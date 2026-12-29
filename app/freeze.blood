@@ -1,0 +1,99 @@
+/// The frozen glass: it stays where a click left it, and the pointer reads it. See DESIGN.md, Freezing.
+namespace venogram
+
+/// `NSEventType` values.
+const LEFT_DOWN: u64 = 1
+const LEFT_UP: u64 = 2
+const RIGHT_DOWN: u64 = 3
+const SCROLL: u64 = 22
+/// Scrolling this many points, or one line of a wheel, turns a page. Then it rests, so that one swipe is one page.
+const PAGE_POINTS: f64 = 30.0
+const PAGE_PAUSE: f64 = 0.35
+/// Far from everything in the glass.
+const AWAY: f64 = 10000.0
+
+pub extern service Mouse {
+    @objc("windowNumber") fn window(e: Obj) -> i64
+    @objc("scrollingDeltaY") fn scrolled(e: Obj) -> f64
+    @objc("hasPreciseScrollingDeltas") fn is_precise(e: Obj) -> bool
+}
+
+/// The pointer is on the heart when a click freezes the glass. No card shows before it has moved this far.
+const FIRST_MOVE: f64 = 4.0
+
+/// What a frozen glass remembers about the pointer. `still` until it has moved.
+@derive(Copy) pub struct Hand { still: bool, pressed: Option<anatomy.Button>, scroll: f64, turned: f64, watch: Option<Obj> }
+pub fn Hand.new() -> Hand { Hand { still: true, pressed: .None, scroll: 0.0, turned: 0.0, watch: .None } }
+
+/// Holds the glass and its data still. There must be something to hold.
+fn Glass.freeze(mut g: Glass, w: Wires) needs { Base, Ct, Keys, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
+    let .Open { since, .. } = g.state else { return }
+    if !g.anatomy.has_data() { return }
+    g.stats.freezes += 1
+    let _ = w.orders.try_send(.Rest)
+    let clock = try { std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "%H:%M:%S") } catch { std.sys.IoError { .. } => "" }
+    g.anatomy.freeze(clock)
+    g.cursor.hide(false)
+    g.hand = Hand { watch: watch_clicks(), ..Hand.new() }
+    g.state = .Frozen { since, armed: false }
+}
+
+/// Lets go of the pointer.
+fn Glass.unhand(mut g: Glass) needs { Keys, Post, Rt } {
+    if g.hand.watch is .Some(m) { end_watch(m) }
+    g.hand = Hand.new()
+}
+
+/// Where the pointer is, from the centre of the glass, or nothing when it is outside.
+fn Glass.pointer(g: Glass) -> Option<Pt> needs { Kit, Post } {
+    let m = Kit.mouse(Post.c_event())
+    let d = Pt { x: m.x - g.place.x, y: m.y - g.place.y }
+    if d.x * d.x + d.y * d.y < anatomy.RADIUS * anatomy.RADIUS { .Some(d) } else { .None }
+}
+
+/// Follows the pointer. Outside the glass every click belongs to the app below.
+fn Glass.hover(mut g: Glass) needs { Kit, Post, Win } {
+    let p = g.pointer()
+    g.overlay.catch_mouse(p.is_some())
+    let at = p ?? Pt { x: AWAY, y: AWAY }
+    if g.hand.still {
+        if at.x * at.x + at.y * at.y < FIRST_MOVE * FIRST_MOVE { return }
+        g.hand.still = false
+    }
+    g.anatomy.point(at.x, at.y)
+}
+
+/// Handles an event for the panels. False when it belongs to another window.
+pub fn Glass.take_event(mut g: Glass, e: Obj, w: Wires) -> bool needs { Audio, Base, Ct, Keys, Kit, Mouse, Mtl, Os, Point, Post, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
+    let kind = Kit.event_type(e)
+    if kind != LEFT_DOWN && kind != LEFT_UP && kind != RIGHT_DOWN && kind != SCROLL { return false }
+    if !g.overlay.owns(Mouse.window(e)) { return false }
+    if g.state is .Open { cause: .Key, .. } { if kind == LEFT_DOWN { g.freeze(w) }; return true }
+    if !(g.state is .Frozen { .. }) { return true }
+    let under: Option<anatomy.Button> = match g.pointer() { .Some(p) => anatomy.button_under(p.x, p.y), .None => .None }
+    match kind {
+        LEFT_DOWN => g.hand.pressed = under,
+        // A button acts when it is let go, so that this event does not reach the app below.
+        LEFT_UP => {
+            if under.is_some() && under == g.hand.pressed { g.wants_clip = under == Option.Some(anatomy.Button.Save); g.close(Os.now(), .Here) }
+            g.hand.pressed = .None
+        },
+        SCROLL => g.scroll(e),
+        _ => (),
+    }
+    true
+}
+
+fn Glass.scroll(mut g: Glass, e: Obj) needs { Kit, Mouse, Os, Post } {
+    let now = Os.now()
+    let .Some(p) = g.pointer() else { return }
+    if now - g.hand.turned < PAGE_PAUSE { g.hand.scroll = 0.0; return }
+    g.hand.scroll += Mouse.scrolled(e) * if Mouse.is_precise(e) { 1.0 } else { PAGE_POINTS }
+    if std.f64.abs(g.hand.scroll) < PAGE_POINTS { return }
+    g.anatomy.page(p.x, g.hand.scroll < 0.0)
+    g.hand.scroll = 0.0
+    g.hand.turned = now
+}
+
+/// A click landed outside our panels.
+pub fn Glass.click_outside(mut g: Glass) needs { Audio, Keys, Os, Post, Rt } { if g.state is .Frozen { .. } { g.close(Os.now(), .Here) } }

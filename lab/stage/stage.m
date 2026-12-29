@@ -1,12 +1,12 @@
 // Test stage: covers the display with a plain background and synthetic app windows, light and dark,
 // so that screenshots never contain anything of the person's. argv[1] = seconds.
-// With "solid" as argv[2] the windows take mouse clicks, so none reaches a real app. Clicks are written to clicks.txt beside the bundle.
+// With "solid" as argv[2] the windows take mouse clicks, so none reaches a real app. Where each click landed is written to clicks.txt beside the bundle.
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 @interface Win : NSView { @public BOOL dark; NSString *title; int kind; } @end
 @implementation Win
 - (BOOL)isFlipped { return YES; }
-- (void)mouseDown:(NSEvent *)e { static int n; [[NSString stringWithFormat:@"%d\n", ++n] writeToFile:@"/tmp/venogram-stage/clicks.txt" atomically:YES encoding:4 error:nil]; }
+- (void)mouseDown:(NSEvent *)e { static NSMutableString *all; if (!all) all = [NSMutableString new]; NSPoint p = NSEvent.mouseLocation; [all appendFormat:@"%.0f,%.0f\n", p.x, p.y]; [all writeToFile:@"/tmp/venogram-stage/clicks.txt" atomically:YES encoding:4 error:nil]; }
 - (void)drawRect:(NSRect)r {
     NSRect b = self.bounds; NSColor *bg = dark ? [NSColor colorWithSRGBRed:.118 green:.118 blue:.137 alpha:1] : NSColor.whiteColor;
     NSColor *fg = dark ? [NSColor colorWithWhite:.88 alpha:1] : [NSColor colorWithWhite:.13 alpha:1], *side = dark ? [NSColor colorWithSRGBRed:.16 green:.16 blue:.185 alpha:1] : [NSColor colorWithSRGBRed:.945 green:.945 blue:.955 alpha:1];
@@ -24,7 +24,7 @@
 }
 @end
 int main(int argc, char **argv) { @autoreleasepool {
-    BOOL solid = argc > 2 && !strcmp(argv[2], "solid"); [@"0\n" writeToFile:@"/tmp/venogram-stage/clicks.txt" atomically:YES encoding:4 error:nil]; double secs = argc > 1 ? atof(argv[1]) : 10; NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyAccessory;
+    BOOL solid = argc > 2 && !strcmp(argv[2], "solid"); [@"" writeToFile:@"/tmp/venogram-stage/clicks.txt" atomically:YES encoding:4 error:nil]; double secs = argc > 1 ? atof(argv[1]) : 10; NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyAccessory;
     NSRect f = NSScreen.mainScreen.frame; static NSMutableArray *keep; keep = [NSMutableArray new];
     NSPanel *p = [[NSPanel alloc] initWithContentRect:f styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
     p.level = 900; p.ignoresMouseEvents = !solid; p.hidesOnDeactivate = NO; p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
