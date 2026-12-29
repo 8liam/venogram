@@ -1,0 +1,50 @@
+/// Counts and timings for `--log`. Never names, paths or addresses.
+namespace venogram
+
+/// Room for two minutes of frames at 60 a second, so that measuring allocates nothing while the glass moves.
+const SAMPLES: u64 = 8192
+/// A longer gap between two frames means that the glass was shut in between.
+const PAUSE: f64 = 0.25
+
+pub struct Stats {
+    gaps: Vec<f64>, work: Vec<f64>, look: Vec<f64>, slack: Vec<f64>
+    pub wakes: u64, pub opens: u64, pub cancelled: u64, pub freezes: u64, lines: str
+    begun: f64, cpu: f64
+}
+pub fn Stats.new() -> Stats needs { Os, Rt } {
+    Stats {
+        gaps: Vec.with_capacity<f64>(SAMPLES), work: Vec.with_capacity<f64>(SAMPLES), look: Vec.with_capacity<f64>(SAMPLES), slack: Vec.with_capacity<f64>(SAMPLES)
+        wakes: 0, opens: 0, cancelled: 0, freezes: 0, lines: "", begun: Os.now(), cpu: cpu_seconds()
+    }
+}
+
+fn keep(mut v: Vec<f64>, x: f64) { if v.len() < SAMPLES { v.push(x) } }
+/// One frame: the time since the last one, the time it took, and what was left before the display needed it.
+pub fn Stats.frame(mut s: Stats, gap: f64, work: f64, slack: f64) {
+    if gap > 0.0 && gap < PAUSE { keep(mut s.gaps, gap); keep(mut s.slack, slack) }
+    keep(mut s.work, work)
+}
+pub fn Stats.lookup(mut s: Stats, took: f64) { keep(mut s.look, took) }
+pub fn Stats.note(mut s: Stats, line: str) { s.lines.push(line); s.lines.push("\n") }
+
+fn sorted(v: Vec<f64>) -> Vec<f64> {
+    let w = v.clone()
+    w.sort_by { (a: f64, b: f64) -> std.Ordering => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } }
+    w
+}
+fn ms(sorted: Vec<f64>, percent: u64) -> str { if sorted.is_empty() { "0" } else { "${std.f64.round(sorted[(sorted.len() - 1) * percent / 100] * 1e6) / 1000.0}" } }
+
+/// The whole report. `hz` is the refresh rate of the display.
+pub fn Stats.report(s: Stats, hz: f64) -> str needs { Os, Rt } {
+    let (took, cpu) = (Os.now() - s.begun, cpu_seconds() - s.cpu)
+    let (gaps, work, look, slack) = (sorted(s.gaps), sorted(s.work), sorted(s.look), sorted(s.slack))
+    let missed: u64 = 0
+    for g in gaps { if g > 1.5 / hz { missed += 1 } }
+    let late: u64 = 0
+    for x in slack { if x < 0.0 { late += 1 } }
+    let out = "frames=${s.work.len()} intervals=${gaps.len()} missed=$missed late=$late gap_ms_p50=${ms(gaps, 50)} gap_ms_max=${ms(gaps, 100)}\n"
+    out.push("frame_ms_p50=${ms(work, 50)} frame_ms_p99=${ms(work, 99)} frame_ms_max=${ms(work, 100)} lookup_ms_p50=${ms(look, 50)} lookup_ms_p99=${ms(look, 99)} lookup_ms_max=${ms(look, 100)}\n")
+    out.push("opens=${s.opens} cancelled=${s.cancelled} freezes=${s.freezes} wakes=${s.wakes} seconds=${std.f64.round(took * 100.0) / 100.0} cpu_percent=${std.f64.round(cpu / took * 100000.0) / 1000.0}\n")
+    out.push(s.lines)
+    out
+}

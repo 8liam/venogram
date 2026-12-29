@@ -9,21 +9,35 @@ namespace venogram
 @derive(Copy) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 @derive(Copy) @repr(C) pub struct Rusage { pub v: [i64; 18] }
 
+pub fn Rect.has(r: Rect, p: Pt) -> bool { p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h }
+pub fn Rect.middle(r: Rect) -> Pt { Pt { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 } }
+
 pub extern service Rt {
     fn cls(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
     fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn new_class(sup: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn add_method(c: Obj, s: Sel, imp: std.ffi.CFn<fn(u64, u64, u64) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn register(c: Obj) = "objc_registerClassPair"
     fn pool_push() -> u64 = "objc_autoreleasePoolPush"
     fn pool_pop(t: u64) = "objc_autoreleasePoolPop"
     fn retain(o: Obj) -> Option<Obj> = "objc_retain"
     fn release(o: Obj) = "objc_release"
     fn getrusage(who: i32, mut r: Rusage) -> i32 = "getrusage"
+    fn find(from: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @c_symbol("venogram_tick") fn tick_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("venogram_pick") fn pick_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    @c_symbol("venogram_screens") fn screens_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
 }
+
+/// The default search order of `dlsym`.
+pub const ANYWHERE: i64 = -2
 
 pub extern service Os {
     fn screen_ok() -> bool = "CGPreflightScreenCaptureAccess"
     fn ax_ok() -> bool = "AXIsProcessTrusted"
     fn listen_ok() -> bool = "CGPreflightListenEventAccess"
     fn now() -> f64 = "CACurrentMediaTime"
+    fn device() -> Option<Obj> = "MTLCreateSystemDefaultDevice"
 }
 
 pub extern service Kit {
@@ -31,17 +45,48 @@ pub extern service Kit {
     @objc_class("NSString") fn c_string() -> Obj
     @objc_class("NSDate") fn c_date() -> Obj
     @objc_class("NSBundle") fn c_bundle() -> Obj
+    @objc_class("NSEvent") fn c_event() -> Obj
+    @objc_class("NSNumber") fn c_number() -> Obj
+    @objc_class("NSArray") fn c_array() -> Obj
+    @objc_class("NSDictionary") fn c_dict() -> Obj
+    @objc_class("NSObject") fn c_object() -> Obj
+    @objc_class("NSRunLoop") fn c_runloop() -> Obj
+    @objc_class("NSNotificationCenter") fn c_notes() -> Obj
+    @objc_class("NSURL") fn c_url() -> Obj
     @objc("sharedApplication") fn shared_app(c: Obj) -> Obj
     @objc("setActivationPolicy:") fn set_policy(a: Obj, p: i64) -> bool
     @objc("finishLaunching") fn finish_launching(a: Obj)
     @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, deq: bool) -> Option<Obj>
     @objc("sendEvent:") fn send_event(a: Obj, e: Obj)
+    @objc("postEvent:atStart:") fn post_event(a: Obj, e: Obj, at_start: bool)
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other_event(c: Obj, ty: u64, move at: Pt, flags: u64, ts: f64, win: i64, ctx: Option<Obj>, sub: i16, d1: i64, d2: i64) -> Option<Obj>
+    @objc("type") fn event_type(e: Obj) -> u64
+    @objc("subtype") fn event_subtype(e: Obj) -> i16
+    @objc("data1") fn event_data1(e: Obj) -> i64
+    @objc("data2") fn event_data2(e: Obj) -> i64
+    @objc("mouseLocation") fn mouse(c: Obj) -> Pt
+    @objc("mainRunLoop") fn main_runloop(c: Obj) -> Obj
+    @objc("distantPast") fn past(c: Obj) -> Obj
+    @objc("distantFuture") fn future(c: Obj) -> Obj
     @objc("dateWithTimeIntervalSinceNow:") fn soon(c: Obj, s: f64) -> Obj
     @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Obj
     @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
     @objc("mainBundle") fn main_bundle(c: Obj) -> Obj
     @objc("resourcePath") fn resource_path(b: Obj) -> Obj
-    @objc("bundleIdentifier") fn bundle_id(o: Obj) -> Option<Obj>
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("new") fn new(c: Obj) -> Obj
+    @objc("numberWithDouble:") fn num(c: Obj, v: f64) -> Obj
+    @objc("numberWithBool:") fn boolean(c: Obj, v: bool) -> Obj
+    @objc("arrayWithObjects:count:") fn array(c: Obj, @ptr items: [Obj], n: u64) -> Obj
+    @objc("dictionaryWithObjects:forKeys:count:") fn dict(c: Obj, @ptr v: [Obj], @ptr k: [Obj], n: u64) -> Obj
+    @objc("count") fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") fn item(a: Obj, i: u64) -> Obj
+    @objc("tag") fn tag(i: Obj) -> i64
+    @objc("defaultCenter") fn center(c: Obj) -> Obj
+    @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, s: Sel, name: Obj, from: Option<Obj>)
+    @objc("fileURLWithPath:") fn file_url(c: Obj, p: Obj) -> Obj
+    fn cf_release(o: Obj) = "CFRelease"
 }
 
 /// An autoreleased `NSString`.
@@ -51,6 +96,17 @@ pub fn ns(s: str) -> Obj needs { Kit } {
         Kit.string(Kit.c_string(), c)
     }
 }
+/// A string that is kept for the life of the process.
+pub fn kept(s: str) -> Obj needs { Kit, Rt } { let o = ns(s); let _ = Rt.retain(o); o }
+pub fn text_of(o: Option<Obj>) -> str needs { Kit } { match o { .Some(s) => Kit.utf8(s).to_str() ?? "", .None => "" } }
+pub fn num(v: f64) -> Obj needs { Kit } { Kit.num(Kit.c_number(), v) }
+pub fn yes() -> Obj needs { Kit } { Kit.boolean(Kit.c_number(), true) }
+/// A dictionary with string keys.
+pub fn dict(keys: [str], values: [Obj]) -> Obj needs { Kit } {
+    let ks: Vec<Obj> = []
+    for k in keys { ks.push(ns(k)) }
+    Kit.dict(Kit.c_dict(), values, ks.view_of(), keys.len())
+}
 
 /// User and system CPU time of this process in seconds.
 pub fn cpu_seconds() -> f64 needs { Rt } {
@@ -58,4 +114,53 @@ pub fn cpu_seconds() -> f64 needs { Rt } {
     let _ = Rt.getrusage(0, mut r)
     // tv_usec is 32 bits with 32 bits of padding.
     r.v[0].to_f64() + r.v[2].to_f64() + ((r.v[1] & 0xFFFFFFFF) + (r.v[3] & 0xFFFFFFFF)).to_f64() / 1000000.0
+}
+
+/// Why the event loop woke up.
+@derive(Copy, Eq) pub enum Wake {
+    /// The display is about to show a frame.
+    Tick,
+    /// A modifier key changed in some app.
+    Keys,
+    /// A menu entry with this tag was picked.
+    Pick(i64),
+    /// Displays were added, removed or changed.
+    Screens,
+    /// A click landed outside our panels.
+    Click,
+    /// A clip is written. 1 means that it worked.
+    Clip(i64),
+}
+
+const DEFINED_BY_APP: u64 = 15
+const OUR_SUBTYPE: i16 = 7
+
+/// Posts an application event so the blocking event wait returns. Callbacks do nothing else.
+pub fn wake(w: Wake) needs { Kit, Os } {
+    let (what, detail): (i64, i64) = match w { .Tick => (1, 0), .Keys => (2, 0), .Pick(t) => (3, t), .Screens => (4, 0), .Click => (5, 0), .Clip(ok) => (6, ok) }
+    if Kit.other_event(Kit.c_event(), DEFINED_BY_APP, move Pt { x: 0.0, y: 0.0 }, 0, Os.now(), 0, .None, OUR_SUBTYPE, what, detail) is .Some(e) {
+        Kit.post_event(Kit.shared_app(Kit.c_app()), e, true)
+    }
+}
+/// What a posted event says, or nothing for an event of AppKit's own.
+pub fn wake_of(e: Obj) -> Option<Wake> needs { Kit } {
+    if Kit.event_type(e) != DEFINED_BY_APP || Kit.event_subtype(e) != OUR_SUBTYPE { return .None }
+    match Kit.event_data1(e) { 1 => .Some(.Tick), 2 => .Some(.Keys), 3 => .Some(.Pick(Kit.event_data2(e))), 4 => .Some(.Screens), 5 => .Some(.Click), 6 => .Some(.Clip(Kit.event_data2(e))), _ => .None }
+}
+
+@c_fn("venogram_tick")
+pub fn on_tick(_this: u64, _cmd: u64, _link: u64) { provide { Kit, Os } { wake(.Tick) } }
+@c_fn("venogram_screens")
+pub fn on_screens(_this: u64, _cmd: u64, _note: u64) { provide { Kit, Os } { wake(.Screens) } }
+@c_fn("venogram_pick")
+pub fn on_pick(_this: u64, _cmd: u64, item: u64) { provide { Kit, Os } { wake(.Pick(Kit.tag(Obj { raw: item }))) } }
+
+/// The one object that AppKit calls back: display links, menu entries and display changes.
+pub fn make_target() -> Option<Obj> needs { Kit, Rt } {
+    let .Some(c) = Rt.new_class(Kit.c_object(), c"VenogramTarget", 0) else { return .None }
+    let _ = Rt.add_method(c, Rt.sel(c"tick:"), Rt.tick_imp(), c"v@:@")
+    let _ = Rt.add_method(c, Rt.sel(c"pick:"), Rt.pick_imp(), c"v@:@")
+    let _ = Rt.add_method(c, Rt.sel(c"screens:"), Rt.screens_imp(), c"v@:@")
+    Rt.register(c)
+    .Some(Kit.new(c))
 }

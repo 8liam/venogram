@@ -1,0 +1,134 @@
+namespace venogram
+
+/// Metal source, compiled by the driver at launch. Output is premultiplied sRGB. Glows are written with less alpha than
+/// colour, so they add light to whatever the glass shows. The curve is the one in anatomy/motion.blood.
+pub const SHADER: str = r#"
+#include <metal_stdlib>
+using namespace metal;
+struct U { float t, scale, size, R, open, film, wave, spare; };   // the array made by `uniforms`
+struct Inst { float4 a, b, c, d; };   // meaning depends on the pipeline
+struct V { float4 pos [[position]]; float2 p; float2 q; float4 c; float4 d; float2 e; float2 f; };
+
+constant float ZOOM = 0.95, BEND = 0.135, POWER = 6.0;
+static float4 ndc(float2 p, constant U &u) { return float4(p * u.open / (u.size * 0.5), 0, 1); }
+static float hash(float2 p) { return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+static float inside(float2 p, constant U &u) { float w = 0.75 / u.scale, e = u.R - 2.0 - length(p); return smoothstep(-w, w, e); }
+// Where the glass shows a point that lies at p behind it: the inverse of the mesh curve.
+static float2 bend(float2 p, constant U &u) {
+    float s = length(p) / u.R; if (s < 1e-4) return p; float r = min(s / ZOOM, 0.98);
+    for (int i = 0; i < 4; i++) { float k = BEND * pow(r, POWER); r -= (r * ZOOM * (1 - k) - s) / max(ZOOM * (1 - (POWER + 1) * k), 0.12); r = clamp(r, 0.0, 1.15); }
+    return p * (r * u.R / length(p));
+}
+
+// Glass body.
+vertex V vs_lens(uint i [[vertex_id]], constant U &u [[buffer(0)]]) {
+    float2 k = float2((i << 1) & 2, i & 2) * 2 - 1; V o = {}; o.p = k * u.size * 0.5; o.pos = ndc(o.p, u); return o;
+}
+fragment float4 fs_lens(V in [[stage_in]], constant U &u [[buffer(0)]]) {
+    float R = u.R, l = length(in.p), r = l / R, px = 0.75 / u.scale, e = R - l, ang = atan2(in.p.y, in.p.x);
+    if (e < -px) { float d = max(0.0, length(in.p + float2(0, 7)) - R * 0.985); return float4(0, 0, 0, 0.40 * exp(-d / 10.0) * (1 - smoothstep(8.0, 19.0, d))); }
+    float cover = smoothstep(-px, px, e);
+    // Film: dark in the middle so type is legible, clear at the rim so the glass bends the window.
+    float a = u.film * mix(1.0, 0.06, smoothstep(0.62, 0.97, r));
+    float3 c = float3(0.004, 0.016, 0.028) * a + float3(0.008, 0.034, 0.052) * (1 - smoothstep(0.0, 0.8, r)) * u.film;
+    c += (hash(floor(in.p * u.scale) + floor(u.t * 14.0)) - 0.5) * 0.014 * u.film;
+    float inner = 0.55 * exp(-e / 6.0); c *= 1 - inner; a += (1 - a) * inner;
+    // Light: key from the upper left, weak fill from the lower right.
+    float key = pow(0.5 + 0.5 * cos(ang - 2.25), 5.0), fill = pow(0.5 + 0.5 * cos(ang + 0.90), 9.0);
+    c += float3(0.86, 0.97, 1.0) * exp(-pow((e - 1.1) / 0.75, 2.0)) * (0.24 + 1.05 * key + 0.55 * fill);
+    float sheen = smoothstep(0.82, 0.94, r) * (1 - smoothstep(0.94, 0.992, r));
+    c += float3(0.55, 0.85, 1.0) * sheen * (0.30 * key + 0.12 * fill);
+    // Dispersion: the three primaries leave the edge at slightly different places.
+    float side = 0.35 + 0.65 * (1 - key);
+    c += float3(1.0, 0.10, 0.12) * exp(-pow((e - 2.6) / 0.9, 2.0)) * 0.22 * side;
+    c += float3(0.10, 0.85, 0.45) * exp(-pow((e - 3.8) / 0.9, 2.0)) * 0.13 * side;
+    c += float3(0.15, 0.35, 1.0) * exp(-pow((e - 5.0) / 1.0, 2.0)) * 0.26 * side;
+    return float4(c, a) * cover;
+}
+
+// Veins: a ribbon along a cubic. a = p0,p1  b = p2,p3  c = colour,width  d = front,sent,received,seed
+vertex V vs_vein(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]], const device Inst *in [[buffer(1)]]) {
+    Inst v = in[n]; const float N = 40.0; float s = float(i / 2) / N, w = 1 - s;
+    float2 p0 = v.a.xy, p1 = v.a.zw, p2 = v.b.xy, p3 = v.b.zw;
+    float2 p = w*w*w*p0 + 3*w*w*s*p1 + 3*w*s*s*p2 + s*s*s*p3;
+    float2 t = normalize(3*w*w*(p1-p0) + 6*w*s*(p2-p1) + 3*s*s*(p3-p2) + 1e-4), m = float2(-t.y, t.x);
+    float env = u.wave * sin(s * M_PI_F) * min(1.0, distance(p0, p3) / 110.0);
+    p += m * env * (sin(s * 8.0 + u.t * 0.8 + v.d.w * 6.0) * 1.9 + sin(s * 19.0 - u.t * 0.5 + v.d.w * 11.0) * 0.6);
+    float half_w = 11.0, k = (i & 1) ? 1.0 : -1.0;
+    V o = {}; o.p = bend(p + m * k * half_w, u); o.pos = ndc(o.p, u); o.q = float2(s, k * half_w); o.c = v.c; o.d = v.d; return o;
+}
+fragment float4 fs_vein(V in [[stage_in]], constant U &u [[buffer(0)]]) {
+    float s = in.q.x, x = abs(in.q.y), front = in.d.x, lit = max3(in.c.r, in.c.g, in.c.b);
+    float vis = 1 - smoothstep(front - 0.015, front + 0.005, s);
+    float wd = in.c.w * mix(1.25, 0.62, s);
+    float core = 1 - smoothstep(wd - 0.55, wd + 0.55, x), hot = 1 - smoothstep(0.0, wd * 0.75, x);
+    float glow = exp(-x / 2.6) * 0.42 + exp(-x / 6.0) * 0.13;
+    // Sent bytes travel outward, received bytes travel inward. Speed is fixed, brightness follows the rate.
+    float pulse = 0; for (int k = 0; k < 3; k++) { float o = k / 3.0 + in.d.w, at = fract(u.t * 0.50 + o), back = 1 - fract(u.t * 0.42 + o * 1.7);
+        pulse += in.d.y * exp(-pow((s - at) / 0.028, 2.0)) + in.d.z * exp(-pow((s - back) / 0.045, 2.0)); }
+    float head = exp(-pow((s - front) / 0.03, 2.0)) * step(front, 0.995);
+    // The growing tip is round, not cut square.
+    float reach = 1.5 + 9.5 * sqrt(clamp((front - s) / 0.07, 0.0, 1.0)), fall = smoothstep(reach, reach * 0.6, x);
+    float3 c = in.c.rgb * (core * 0.72 + glow * (0.75 + 1.7 * pulse + 2.0 * head)) + float3(1.0, 0.86, 0.80) * lit * (hot * (0.20 + 0.75 * pulse + 0.8 * head));
+    float a = core * 0.72 * lit; return float4(c * fall, a) * vis * inside(in.p, u);
+}
+
+// Discs and rings. a = centre,radius,kind  c = colour,alpha  d = pulse,ring,_,_
+vertex V vs_dot(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]], const device Inst *in [[buffer(1)]]) {
+    Inst v = in[n]; float2 k = float2((i & 1) ? 1 : -1, (i & 2) ? 1 : -1); float ext = v.a.z * 4.0 + 10.0;
+    V o = {}; o.p = bend(v.a.xy, u) + k * ext; o.pos = ndc(o.p, u); o.q = k * ext; o.c = v.c; o.d = float4(v.d.xy, v.a.z, v.a.w); return o;
+}
+fragment float4 fs_dot(V in [[stage_in]], constant U &u [[buffer(0)]]) {
+    float l = length(in.q), rad = in.d.z, aa = 0.8 / u.scale, ext = rad * 4.0 + 10.0;
+    float body = 1 - smoothstep(rad - aa, rad + aa, l), fall = 1 - smoothstep(ext * 0.7, ext, l);
+    float shade = 0.70 + 0.45 * (1 - l / max(rad, 0.01)) ;
+    float glow = exp(-max(l - rad, 0.0) / (2.2 + rad * 0.55)) * (0.30 + 1.10 * in.d.x);
+    float ring = in.d.y > 0 ? exp(-pow((l - rad - in.d.y * (rad * 2.6 + 6)) / 1.1, 2.0)) * (1 - in.d.y) * 0.8 : 0;
+    float3 c = in.c.rgb * (body * shade + (glow * (1 - body) + ring) * fall); return float4(c, body * 0.95) * in.c.a * inside(in.p, u);
+}
+
+// Text and its soft backing. a = offset from the anchor, size  b = uv rect  c = colour,alpha  d = anchor,no backing,not cut by the rim
+vertex V vs_text(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]], const device Inst *in [[buffer(1)]]) {
+    Inst v = in[n]; float2 k = float2(i & 1, (i >> 1) & 1), pad = float2(12, 9), local = k * (v.a.zw + pad * 2) - pad;
+    float2 at = bend(v.d.xy, u) + v.a.xy; at = floor(at * u.scale + 0.5) / u.scale;   // whole pixels keep type sharp
+    V o = {}; o.p = at + local; o.pos = ndc(o.p, u); o.q = local / v.a.zw; o.c = v.c; o.d = v.b; o.e = v.a.zw; o.f = v.d.zw; return o;
+}
+fragment float4 fs_text(V in [[stage_in]], constant U &u [[buffer(0)]], texture2d<float> atlas [[texture(0)]]) {
+    constexpr sampler s(filter::linear, address::clamp_to_edge);
+    float2 q = in.q; float m = 0;
+    if (all(q >= 0) && all(q <= 1)) m = atlas.sample(s, float2(mix(in.d.x, in.d.z, q.x), mix(in.d.w, in.d.y, q.y))).r;
+    float2 d = max(abs(q - 0.5) * in.e - (in.e * 0.5 - float2(5, 6)), 0.0); float back = (1 - in.f.x) * 0.58 * exp(-dot(d, d) / 46.0);
+    float a = m + (1 - m) * back; return float4(in.c.rgb * m, a) * in.c.a * max(in.f.y, inside(in.p, u));
+}
+
+// The app icon, turned into film. a = centre, half size, alpha
+vertex V vs_icon(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]], const device Inst *in [[buffer(1)]]) {
+    Inst v = in[n]; float2 k = float2((i & 1) ? 1 : -1, (i & 2) ? 1 : -1); V o = {}; o.p = bend(v.a.xy, u) + k * v.a.z; o.pos = ndc(o.p, u); o.q = k * float2(0.5, -0.5) + 0.5; o.c = v.a; o.d = v.d; return o;
+}
+fragment float4 fs_icon(V in [[stage_in]], constant U &u [[buffer(0)]], texture2d<float> icon [[texture(0)]]) {
+    constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float4 c = icon.sample(s, in.q); float l = dot(c.rgb, float3(0.30, 0.59, 0.11));
+    float3 film = float3(0.42, 0.86, 1.0) * l * 0.95; return float4(mix(film, c.rgb, 0.50) * (0.88 + 0.35 * in.d.x), c.a) * in.c.w * inside(in.p, u);
+}
+
+// Cards, buttons and the freeze ring, not bent. a = centre,half size  b = radius,line width,shape  c = colour,alpha
+vertex V vs_plate(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]], const device Inst *in [[buffer(1)]]) {
+    Inst v = in[n]; float2 k = float2((i & 1) ? 1 : -1, (i & 2) ? 1 : -1) * (v.a.zw + 14.0);
+    V o = {}; o.p = v.a.xy + k; o.pos = ndc(o.p, u); o.q = k; o.c = v.c; o.d = v.b; o.e = v.a.zw; return o;
+}
+static float box(float2 p, float2 half_size, float r) { float2 d = abs(p) - half_size + r; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r; }
+static float line(float2 p, float2 a, float2 b) { float2 d = b - a; return length(p - a - d * clamp(dot(p - a, d) / dot(d, d), 0.0, 1.0)); }
+fragment float4 fs_plate(V in [[stage_in]], constant U &u [[buffer(0)]]) {
+    float aa = 0.75 / u.scale, wide = in.d.y * 0.5; int shape = int(in.d.z + 0.5); float2 q = in.q, e = in.e;
+    float3 dark = float3(0.016, 0.035, 0.059), c = in.c.rgb; float4 o = 0;
+    if (shape == 1) { o = float4(c, 1) * (1 - smoothstep(wide - aa, wide + aa, abs(length(q) - in.d.x))); }
+    else if (shape == 3) { o = float4(c, 1) * (1 - smoothstep(wide - aa, wide + aa, min(line(q, float2(-e.x, -e.y), e), line(q, float2(-e.x, e.y), float2(e.x, -e.y))))); }
+    else if (shape == 4) { float d = min(line(q, float2(0, e.y), float2(0, -e.y)), min(line(q, float2(-e.x * 0.8, -e.y * 0.1), float2(0, -e.y)), line(q, float2(e.x * 0.8, -e.y * 0.1), float2(0, -e.y)))); o = float4(c, 1) * (1 - smoothstep(wide - aa, wide + aa, d)); }
+    else {
+        float d = box(q, e, in.d.x), body = 1 - smoothstep(-aa, aa, d);
+        if (shape == 5) { o = float4(c * (0.80 + 0.25 * q.y / e.y), 1) * body; o.rgb += c * 0.45 * exp(-max(d, 0.0) / 4.5) * (1 - body); }
+        else { float edge = (1 - smoothstep(wide - aa, wide + aa, abs(d + wide))) * (shape == 0 ? 0.25 : 0.80), fill = shape == 0 ? 0.94 : 0.80; o = float4(mix(dark * fill, c, edge), mix(fill, 1.0, edge)) * body; }
+    }
+    return o * in.c.a * inside(in.p, u);
+}
+"#

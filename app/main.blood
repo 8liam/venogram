@@ -5,44 +5,100 @@ namespace venogram
 const DUMP_SECONDS: f64 = 3.0
 
 /// Watches one process without a glass and writes what was seen.
-fn dump(opts: Options, table: str, orders: std.sync.Channel<model.Order>, snapshots: std.sync.Channel<model.Snapshot>) -> bool needs { Os, vitals.Kernel, std.Unsafe, std.sys.Fs, std.sys.Clock } {
-    let _ = orders.try_send(.Watch(opts.pid))
+fn dump(opts: Options, table: str, w: Wires) -> bool needs { Os, vitals.Kernel, std.Unsafe, std.sys.Fs, std.sys.Clock } {
+    let _ = w.orders.try_send(.Watch(opts.pid))
     let until = Os.now() + if opts.seconds > 0.0 { opts.seconds } else { DUMP_SECONDS }
     let last: Option<model.Snapshot> = .None
     while Os.now() < until {
-        while snapshots.try_recv() is .Ok(s) { last = .Some(move s) }
+        while w.snapshots.try_recv() is .Ok(s) { last = .Some(move s) }
         std.sys.Clock.sleep(std.time.millis(20))
     }
     let .Some(s) = last else { return false }
     try { std.sys.write_text(opts.out, vitals.dump(opts.pid, s, table))?; true } catch { std.sys.IoError { .. } => false }
 }
 
+/// Time left at the end of a check for the glass to shut.
+const SHUT_BEFORE: f64 = 0.35
+const RUN_LOOP_MODE: str = "kCFRunLoopDefaultMode"
+const ANY_EVENT: u64 = std.u64.MAX
+/// `NSEventTypeFlagsChanged`. Our own windows get these directly, not through the monitor.
+const FLAGS_CHANGED: u64 = 12
+/// Longer than any Mac stays on, in seconds.
+const FOREVER: f64 = 1e18
+const ACCESSORY: i64 = 1
+const MOST_STOPS: u64 = 8
+
+/// Handles events until the time is up or the person quits. Returns the report for the log.
+fn run(opts: Options, app: Obj, start: f64, w: Wires) -> str needs { Win, Back, Mtl, Ct, Kit, Rt, Os, Desk, Point, std.Unsafe, objc.BlockSys, objc.BlockRuntime } {
+    let .Some(target) = make_target() else { return "no target\n" }
+    let .Some(renderer) = Renderer.new() else { return "no graphics card\n" }
+    let mode = kept(RUN_LOOP_MODE)
+    let past = Kit.past(Kit.c_date())
+    let _ = Rt.retain(past)
+    let g = Glass.new(renderer, Overlay.new(target, mode, opts.fallback, opts.split), opts.pid)
+    g.overlay.rebuild(renderer)
+    Kit.observe(Kit.center(Kit.c_notes()), target, Rt.sel(c"screens:"), ns("NSApplicationDidChangeScreenParametersNotification"), .None)
+    let watching = watch_keys()
+    g.stats.note("keys_watched=$watching")
+    let end = if opts.seconds > 0.0 { start + opts.seconds } else { FOREVER }
+    if opts.mode != Mode.Normal {
+        let d = g.overlay.first_display()
+        g.path = match opts.mode { .At => .Still(opts.at), .Tour => .Tour(stops(Fields.new(), d.h, 0, std.os.current_pid().to_i32(), MOST_STOPS)), _ => .Orbit(d) }
+        let now = Os.now()
+        g.run(now, end - SHUT_BEFORE, w)
+        g.draw(w)
+    }
+    while true {
+        let now = Os.now()
+        if now >= end || opts.mode != Mode.Normal && g.is_shut() { break }
+        let pool = Rt.pool_push()
+        let sleep = std.num.min(end - now, g.patience(now) ?? FOREVER)
+        let until = if sleep == FOREVER { Kit.future(Kit.c_date()) } else { Kit.soon(Kit.c_date(), sleep) }
+        let due = false
+        let first = Kit.next_event(app, ANY_EVENT, until, mode, true)
+        // A dated wait that ran out is a frame too, or a stuck display would keep the glass open.
+        if first.is_none() && g.is_showing() { due = true }
+        loop (e: Option<Obj> = first) {
+            let .Some(ev) = e else { break }
+            g.stats.wakes += 1
+            match wake_of(ev) {
+                .Some(.Tick) => due = true,
+                .Some(.Screens) => { g.shut(w); g.overlay.rebuild(renderer) },
+                .Some(_) => (),
+                .None => Kit.send_event(app, ev),
+            }
+            continue(Kit.next_event(app, ANY_EVENT, past, mode, true))
+        }
+        let was = g.is_showing()
+        g.advance(Os.now(), w)
+        if g.is_showing() && (due || !was) { g.draw(w) }
+        Rt.pool_pop(pool)
+    }
+    g.shut(w)
+    g.report()
+}
+
 pub fn main() -> u8 {
-    provide { std.Unsafe } { provide { std.sys.Host, Kit, Rt, Os, std.tasks.PoolTasks, vitals.Kernel } {
+    provide { std.Unsafe } { provide { std.sys.Host, Kit, Rt, Os, Win, Back, Mtl, Ct, Desk, Point, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, vitals.Kernel } {
         let opts = Options.read(std.os.args())
+        let pool = Rt.pool_push()
         let app = Kit.shared_app(Kit.c_app())
-        let _ = Kit.set_policy(app, 1)
+        let _ = Kit.set_policy(app, ACCESSORY)
         Kit.finish_launching(app)
         let start = Os.now()
-        let resources = Kit.utf8(Kit.resource_path(Kit.main_bundle(Kit.c_bundle()))).to_str() ?? ""
-        let table = std.sys.Fs.read_text("$resources/ranges.tsv") ?? ""
+        let table = std.sys.Fs.read_text("${text_of(.Some(Kit.resource_path(Kit.main_bundle(Kit.c_bundle()))))}/ranges.tsv") ?? ""
         let orders: std.sync.Channel<model.Order> = std.sync.Channel.new<model.Order>(8)
+        let w = Wires { orders: orders.sink(), snapshots: std.sync.Channel.new<model.Snapshot>(2) }
         let flow_orders: std.sync.Channel<vitals.FlowOrder> = std.sync.Channel.new<vitals.FlowOrder>(8)
         let flow_samples: std.sync.Channel<vitals.FlowSample> = std.sync.Channel.new<vitals.FlowSample>(2)
-        let snapshots: std.sync.Channel<model.Snapshot> = std.sync.Channel.new<model.Snapshot>(2)
-        let (to_flows, from_flows, to_main) = (flow_orders.sink(), flow_samples.sink(), snapshots.sink())
+        let (to_flows, from_flows, to_main) = (flow_orders.sink(), flow_samples.sink(), w.snapshots.sink())
+        let log = "screen=${Os.screen_ok()} ax=${Os.ax_ok()} listen=${Os.listen_ok()}\n"
         let ok = scope {
             let flows = fork { provide { pty.PtySys, std.os.Libc } { vitals.read_flows(flow_orders, from_flows) } }
             let sampler = fork { vitals.sample(orders, to_flows, flow_samples, to_main, table) }
             let ok = true
-            if opts.mode == Mode.Dump { ok = dump(opts, table, orders, snapshots) } else {
-                while opts.seconds == 0.0 || Os.now() - start < opts.seconds {
-                    let p = Rt.pool_push()
-                    if Kit.next_event(app, std.u64.MAX, Kit.soon(Kit.c_date(), if opts.seconds == 0.0 { 3600.0 } else { opts.seconds }), ns("kCFRunLoopDefaultMode"), true) is .Some(e) { Kit.send_event(app, e) }
-                    Rt.pool_pop(p)
-                }
-            }
-            let _ = orders.send(.Quit)
+            if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, app, start, w)) }
+            let _ = w.orders.send(.Quit)
             std.tasks.Task.join_ok(move sampler)
             std.tasks.Task.join_ok(move flows)
             ok
@@ -50,13 +106,15 @@ pub fn main() -> u8 {
         std.sync.Sink.release(move from_flows)
         std.sync.Sink.release(move to_flows)
         std.sync.Sink.release(move to_main)
+        let Wires { orders: to_sampler, snapshots } = move w
+        std.sync.Sink.release(move to_sampler)
         std.sync.Channel.release(move orders)
         std.sync.Channel.release(move flow_orders)
         std.sync.Channel.release(move flow_samples)
         std.sync.Channel.release(move snapshots)
+        Rt.pool_pop(pool)
         if !ok { return 3 }
         if opts.log.is_empty() { return 0 }
-        try { std.sys.write_text(opts.log, "screen=${Os.screen_ok()} ax=${Os.ax_ok()} listen=${Os.listen_ok()}\n")? } catch { std.sys.IoError { .. } => return 7 }
-        0
+        try { std.sys.write_text(opts.log, log)?; 0 } catch { std.sys.IoError { .. } => 7 }
     } }
 }

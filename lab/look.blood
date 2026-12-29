@@ -1,0 +1,53 @@
+/// Draws a made-up app through the app's own renderer into a PNG, so that the look can be judged without a screen.
+/// The picture says that its data is synthetic.
+namespace lab
+
+const PICTURE: u64 = 1096
+/// The app icon in the middle. Every Mac has this one.
+const ICON_PID: i32 = 1
+
+fn proc(id: u64, parent: u64, name: str, cpu: f64, megabytes: u64) -> model.Proc {
+    model.Proc { id, parent, pid: 5000 + id.to_i32(), name: name.clone(), path: "/Applications/Sample Editor.app/$name", link: if id == 1 { .Root } else { .Child }, readable: true, cpu, memory: megabytes * 1048576 }
+}
+fn file(id: u64, owner: u64, name: str, folder: str) -> model.File { model.File { id, owner, name: name.clone(), folder: folder.clone(), path: "/Users/sample/$folder/$name", quiet: false } }
+fn server(id: u64, owner: u64, move label: model.Label, address: str, count: u32, sent: f64, got: f64) -> model.Server {
+    model.Server { id, owner, label: move label, address: address.clone(), port: 443, proto: "TCP", count, sent, got }
+}
+
+/// The app of the pictures in docs/evidence. `later` adds one file and one server.
+fn snapshot(later: bool) -> model.Snapshot {
+    let s = model.Snapshot {
+        target: ICON_PID, seq: 1, at_ns: if later { 2_000_000_000 } else { 1_000_000_000 }, flows_ready: true, notes: []
+        procs: [proc(1, 0, "Sample Editor", 0.02, 180), proc(2, 1, "Renderer", 0.16, 420), proc(3, 1, "Networking", 0.12, 160), proc(4, 1, "Sync helper", 0.06, 70), proc(5, 1, "Graphics", 0.05, 300), proc(6, 2, "Spell check", 0.01, 40), proc(7, 3, "Indexer", 0.0, 60), proc(8, 1, "Crash reporter", 0.0, 20)]
+        files: [file(11, 1, "draft-07.txt", "Documents"), file(12, 1, "session.log", "Logs"), file(13, 4, "library.db", "Application Support"), file(14, 1, "notes.txt", "Desktop"), file(15, 2, "Inter.ttc", "Fonts"), file(16, 5, "shader.cache", "Caches"), file(17, 1, "index.db", "Caches")]
+        servers: [server(21, 3, .Network("Cloudflare"), "192.0.2.44", 5, 9000.0, 29000.0), server(22, 3, .Network("Amazon AWS"), "198.51.100.7", 2, 900.0, 3100.0), server(23, 2, .Network("Google"), "192.0.2.8", 1, 200.0, 800.0)]
+    }
+    if later {
+        s.files.push(file(18, 1, "export.pdf", "Desktop"))
+        s.servers.push(server(24, 3, .Bare, "203.0.113.90", 1, 0.0, 0.0))
+    }
+    s
+}
+
+/// The picture `seconds` after the glass opened. A file and a server arrive at 1.2.
+pub fn look(path: str, seconds: f64) -> bool needs { venogram.Kit, venogram.Rt, venogram.Os, venogram.Mtl, venogram.Ct, venogram.Desk, venogram.Pic } {
+    let .Some(r) = venogram.Renderer.new() else { return false }
+    let canvas = venogram.Canvas.new(r, PICTURE)
+    let icons = venogram.Icons.new()
+    icons.add(r.dev, ICON_PID)
+    let a = anatomy.Anatomy.new()
+    a.open(.App { pid: ICON_PID, title: "Sample Editor" }, false)
+    a.say("Synthetic data")
+    a.take(snapshot(false))
+    let t: f64 = 0.0
+    let added = false
+    while t < seconds {
+        a.step(1.0 / 60.0, 0.0, 0.0)
+        t += 1.0 / 60.0
+        if t > 1.2 && !added { added = true; a.take(snapshot(true)) }
+    }
+    let s = venogram.Scene { frame: anatomy.Frame.new(), icon: icons.get(ICON_PID), t: a.beatclock, wave: 1.0 }
+    a.frame(mut s.frame)
+    canvas.draw(r, s, a.labels, anatomy.opening(t + 0.012), venogram.BACKDROP)
+    match canvas.image() { .Some(i) => venogram.save_png(i, path), .None => false }
+}

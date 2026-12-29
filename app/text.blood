@@ -1,0 +1,95 @@
+/// Text: Core Text draws a label into its own cell of one texture when the label changes. Frames only draw quads.
+namespace venogram
+
+@derive(Copy) @repr(C) pub struct Region { pub x: u64, pub y: u64, pub z: u64, pub w: u64, pub h: u64, pub d: u64 }
+@derive(Copy) @repr(transparent) pub struct Ctx { priv raw: u64 }
+
+pub extern service Ct {
+    fn line(s: Obj) -> Obj = "CTLineCreateWithAttributedString"
+    fn width(l: Obj, mut asc: f64, mut desc: f64, mut lead: f64) -> f64 = "CTLineGetTypographicBounds"
+    fn draw(l: Obj, c: Ctx) = "CTLineDraw"
+    fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: u64, info: u32) -> Option<Ctx> = "CGBitmapContextCreate"
+    fn bitmap_data(c: Ctx) -> Option<std.ffi.Ptr<u8>> = "CGBitmapContextGetData"
+    fn end_bitmap(c: Ctx) = "CGContextRelease"
+    fn scale(c: Ctx, x: f64, y: f64) = "CGContextScaleCTM"
+    fn text_position(c: Ctx, x: f64, y: f64) = "CGContextSetTextPosition"
+    fn gray(c: Ctx, g: f64, a: f64) = "CGContextSetGrayFillColor"
+    fn smooth(c: Ctx, on: bool) = "CGContextSetShouldSmoothFonts"
+    @objc_class("NSFont") fn c_font() -> Obj
+    @objc_class("NSAttributedString") fn c_attr() -> Obj
+    @objc_class("MTLTextureDescriptor") fn c_texdesc() -> Obj
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn font(c: Obj, size: f64, weight: f64) -> Obj
+    @objc("initWithString:attributes:") fn attributed(a: Obj, s: Obj, d: Obj) -> Obj
+    @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn tex_desc(c: Obj, f: u64, w: u64, h: u64, m: bool) -> Obj
+    @objc("newTextureWithDescriptor:") fn new_texture(d: Obj, desc: Obj) -> Obj
+    @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") fn upload(t: Obj, move r: Region, level: u64, data: std.ffi.Ptr<u8>, row: u64)
+}
+
+/// Every label has a cell of this size in points. No label in the design is wider than 230.
+const CELL_W: f64 = 256.0
+const CELL_H: f64 = 24.0
+const COLUMNS: u64 = 4
+/// Cells: one for each label of the anatomy and some for the app's own.
+const CELLS: u64 = 64
+
+@derive(Copy) struct Cell { rev: Option<u64>, glyphs: anatomy.Glyphs }
+/// The labels of one glass, drawn for displays of one scale.
+pub struct Atlas { pub tex: Obj, scale: f64, cells: Vec<Cell>, pub drawn: u64 }
+/// The words of one frame with their places in an atlas. Reused, so a frame allocates nothing.
+pub struct Sheet { pub words: Vec<anatomy.Inst>, pub notes: Vec<anatomy.Inst> }
+
+pub fn Sheet.new() -> Sheet { Sheet { words: Vec.with_capacity<anatomy.Inst>(64), notes: Vec.with_capacity<anatomy.Inst>(32) } }
+
+fn weight(f: anatomy.Face) -> f64 { match f { .Title => 0.40, .Strong => 0.30, .Body => 0.23, .Small => 0.23 } }
+
+pub fn Atlas.new(dev: Obj, scale: f64) -> Atlas needs { Ct } {
+    let (w, h) = ((CELL_W * scale).to_u64() * COLUMNS, (CELL_H * scale).to_u64() * (CELLS / COLUMNS))
+    let none = anatomy.Glyphs { u0: 0.0, v0: 0.0, u1: 0.0, v1: 0.0, w: 0.0, h: 0.0 }
+    Atlas { tex: Ct.new_texture(dev, Ct.tex_desc(Ct.c_texdesc(), R8, w, h, false)), scale, cells: Vec.filled<Cell>(CELLS, Cell { rev: .None, glyphs: none }), drawn: 0 }
+}
+
+/// Where label `slot` lies in the texture, after drawing it if it has changed.
+pub fn Atlas.glyphs(mut a: Atlas, slot: u64, t: anatomy.Text) -> anatomy.Glyphs needs { Ct, Kit, Rt } {
+    if a.cells[slot].rev is .Some(r) { if r == t.rev { return a.cells[slot].glyphs } }
+    a.drawn += 1
+    let ks: [Obj; 2] = [ns("NSFont"), ns("CTForegroundColorFromContext")]
+    let vs: [Obj; 2] = [Ct.font(Ct.c_font(), t.face.size(), weight(t.face)), yes()]
+    let attr = Ct.attributed(Kit.alloc(Ct.c_attr()), ns(t.text), Kit.dict(Kit.c_dict(), vs, ks, 2))
+    let line = Ct.line(attr)
+    let (asc, desc, lead): (f64, f64, f64) = (0.0, 0.0, 0.0)
+    let wide = Ct.width(line, mut asc, mut desc, mut lead)
+    let (cw, ch) = ((CELL_W * a.scale).to_u64(), (CELL_H * a.scale).to_u64())
+    let w = std.num.min((wide * a.scale).to_u64() + 3, cw - 1)
+    let h = std.num.min(((asc + desc) * a.scale).to_u64() + 3, ch - 1)
+    let (x, y) = (slot % COLUMNS * cw, slot / COLUMNS * ch)
+    if Ct.bitmap(0, w, h, 8, w, 0, 7) is .Some(c) {
+        Ct.scale(c, a.scale, a.scale)
+        Ct.smooth(c, false)
+        Ct.gray(c, 1.0, 1.0)
+        Ct.text_position(c, 1.0 / a.scale, desc + 1.0 / a.scale)
+        Ct.draw(line, c)
+        if Ct.bitmap_data(c) is .Some(p) { Ct.upload(a.tex, move Region { x, y, z: 0, w, h, d: 1 }, 0, p, w) }
+        Ct.end_bitmap(c)
+    }
+    Kit.cf_release(line)
+    Rt.release(attr)
+    let (tw, th) = ((cw * COLUMNS).to_f32(), (ch * (CELLS / COLUMNS)).to_f32())
+    let s = a.scale.to_f32()
+    let g = anatomy.Glyphs { u0: x.to_f32() / tw, v0: y.to_f32() / th, u1: (x + w).to_f32() / tw, v1: (y + h).to_f32() / th, w: w.to_f32() / s, h: h.to_f32() / s }
+    a.cells[slot] = Cell { rev: .Some(t.rev), glyphs: g }
+    g
+}
+
+/// Copies the words of `f` into `s`, each with its place in the atlas.
+pub fn Atlas.fit(mut a: Atlas, f: anatomy.Frame, labels: Vec<anatomy.Text>, mut s: Sheet) needs { Ct, Kit, Rt } {
+    a.fit_all(f.words, labels, mut s.words)
+    a.fit_all(f.notes, labels, mut s.notes)
+}
+fn Atlas.fit_all(mut a: Atlas, from: Vec<anatomy.Inst>, labels: Vec<anatomy.Text>, mut to: Vec<anatomy.Inst>) needs { Ct, Kit, Rt } {
+    to.clear()
+    for w in from {
+        let i = w
+        i.fit(a.glyphs(w.label(), labels[w.label()]))
+        to.push(i)
+    }
+}

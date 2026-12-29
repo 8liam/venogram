@@ -1,0 +1,140 @@
+/// Draws a frame of the anatomy into a texture. The glass on screen, clips and the icon all come through here.
+namespace venogram
+
+@derive(Copy) @repr(C) pub struct Clear { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
+
+/// Room around the glass for its shadow.
+pub const PAD: f64 = 24.0
+/// Width of everything drawn for one glass.
+pub const SIZE: f64 = 2.0 * anatomy.RADIUS + 2.0 * PAD
+/// Darkness of the film over a live view, and alone.
+pub const FILM: f64 = 0.70
+pub const FILM_ALONE: f64 = 0.92
+/// `MTLPixelFormatBGRA8Unorm` and `MTLPixelFormatR8Unorm`.
+pub const BGRA8: u64 = 80
+pub const R8: u64 = 10
+/// `setVertexBytes` takes 4 KB at most, which is 64 instances of 64 bytes.
+const BATCH: u64 = 64
+/// Corners of a vein's ribbon: 41 pairs.
+const RIBBON: u64 = 82
+const QUAD: u64 = 4
+const TRIANGLE: u64 = 3
+const TRIANGLE_STRIP: u64 = 4
+
+pub extern service Mtl {
+    @objc_class("MTLRenderPipelineDescriptor") fn c_pipe() -> Obj
+    @objc_class("MTLRenderPassDescriptor") fn c_pass() -> Obj
+    @objc("newCommandQueue") fn queue(d: Obj) -> Obj
+    @objc("newLibraryWithSource:options:error:") fn library(d: Obj, src: Obj, opts: Option<Obj>, mut err: Option<Obj>) -> Option<Obj>
+    @objc("newFunctionWithName:") fn function(l: Obj, n: Obj) -> Obj
+    @objc("setVertexFunction:") fn set_vs(p: Obj, f: Obj)
+    @objc("setFragmentFunction:") fn set_fs(p: Obj, f: Obj)
+    @objc("colorAttachments") fn attachments(p: Obj) -> Obj
+    @objc("objectAtIndexedSubscript:") fn at(a: Obj, i: u64) -> Obj
+    @objc("setPixelFormat:") fn set_format(l: Obj, f: u64)
+    @objc("newRenderPipelineStateWithDescriptor:error:") fn pipeline(d: Obj, desc: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("renderPassDescriptor") fn pass(c: Obj) -> Obj
+    @objc("setTexture:") fn set_target(a: Obj, t: Obj)
+    @objc("setLoadAction:") fn set_load(a: Obj, v: u64)
+    @objc("setStoreAction:") fn set_store(a: Obj, v: u64)
+    @objc("setClearColor:") fn set_clear(a: Obj, move c: Clear)
+    @objc("commandBuffer") fn command_buffer(q: Obj) -> Obj
+    @objc("renderCommandEncoderWithDescriptor:") fn encoder(b: Obj, p: Obj) -> Obj
+    @objc("setRenderPipelineState:") fn set_pipeline(e: Obj, p: Obj)
+    @objc("setFragmentBytes:length:atIndex:") fn set_fbytes(e: Obj, @ptr v: [f32], len: u64, at: u64)
+    @objc("setVertexBytes:length:atIndex:") fn set_vbytes(e: Obj, @ptr v: [f32], len: u64, at: u64)
+    @objc("setVertexBytes:length:atIndex:") fn set_insts(e: Obj, @ptr v: [anatomy.Inst], len: u64, at: u64)
+    @objc("setFragmentTexture:atIndex:") fn set_texture(e: Obj, t: Obj, i: u64)
+    @objc("drawPrimitives:vertexStart:vertexCount:") fn draw(e: Obj, prim: u64, start: u64, n: u64)
+    @objc("drawPrimitives:vertexStart:vertexCount:instanceCount:") fn draw_many(e: Obj, prim: u64, start: u64, n: u64, count: u64)
+    @objc("setBlendingEnabled:") fn blend(a: Obj, on: bool)
+    @objc("setSourceRGBBlendFactor:") fn src_rgb(a: Obj, f: u64)
+    @objc("setSourceAlphaBlendFactor:") fn src_a(a: Obj, f: u64)
+    @objc("setDestinationRGBBlendFactor:") fn dst_rgb(a: Obj, f: u64)
+    @objc("setDestinationAlphaBlendFactor:") fn dst_a(a: Obj, f: u64)
+    @objc("endEncoding") fn end_encoding(e: Obj)
+    @objc("commit") fn commit(b: Obj)
+}
+
+/// The graphics card with everything compiled for it. Metal objects may be used from any thread.
+@derive(Copy) pub struct Renderer { pub dev: Obj, pub queue: Obj, glass: Obj, vein: Obj, dot: Obj, icon: Obj, text: Obj, plate: Obj }
+
+/// Nothing when the Mac has no usable graphics card or its driver refuses the shaders.
+pub fn Renderer.new() -> Option<Renderer> needs { Kit, Os, Mtl } {
+    let .Some(dev) = Os.device() else { return .None }
+    let err: Option<Obj> = .None
+    let .Some(lib) = Mtl.library(dev, ns(SHADER), .None, mut err) else { return .None }
+    let .Some(glass) = pipe(dev, lib, "lens") else { return .None }
+    let .Some(vein) = pipe(dev, lib, "vein") else { return .None }
+    let .Some(dot) = pipe(dev, lib, "dot") else { return .None }
+    let .Some(icon) = pipe(dev, lib, "icon") else { return .None }
+    let .Some(text) = pipe(dev, lib, "text") else { return .None }
+    let .Some(plate) = pipe(dev, lib, "plate") else { return .None }
+    .Some(Renderer { dev, queue: Mtl.queue(dev), glass, vein, dot, icon, text, plate })
+}
+
+/// Colours arrive multiplied by their alpha: source factor one, destination factor one minus alpha.
+fn pipe(dev: Obj, lib: Obj, name: str) -> Option<Obj> needs { Kit, Mtl } {
+    let d = Kit.new(Mtl.c_pipe())
+    Mtl.set_vs(d, Mtl.function(lib, ns("vs_$name")))
+    Mtl.set_fs(d, Mtl.function(lib, ns("fs_$name")))
+    let a = Mtl.at(Mtl.attachments(d), 0)
+    Mtl.set_format(a, BGRA8)
+    Mtl.blend(a, true)
+    Mtl.src_rgb(a, 1)
+    Mtl.src_a(a, 1)
+    Mtl.dst_rgb(a, 5)
+    Mtl.dst_a(a, 5)
+    let err: Option<Obj> = .None
+    Mtl.pipeline(dev, d, mut err)
+}
+
+/// What the shaders know about the glass as a whole.
+@derive(Copy) pub struct Light {
+    /// Seconds that drive waves, pulses and grain.
+    pub t: f64,
+    /// Pixels in a point.
+    pub scale: f64,
+    /// Size of the glass within its picture. On screen the layer is scaled instead, so this is 1.
+    pub open: f64,
+    pub film: f64,
+    /// 1, or 0 to keep the links still.
+    pub wave: f64,
+}
+fn uniforms(l: Light) -> [f32; 8] { [l.t.to_f32(), l.scale.to_f32(), SIZE.to_f32(), anatomy.RADIUS.to_f32(), l.open.to_f32(), l.film.to_f32(), l.wave.to_f32(), 0.0] }
+
+fn draw(en: Obj, p: Obj, v: Vec<anatomy.Inst>, corners: u64) needs { Mtl } {
+    if v.is_empty() { return }
+    Mtl.set_pipeline(en, p)
+    let at: u64 = 0
+    while at < v.len() {
+        let n = std.num.min(BATCH, v.len() - at)
+        Mtl.set_insts(en, v[at..at + n], n * 64, 1)
+        Mtl.draw_many(en, TRIANGLE_STRIP, 0, corners, n)
+        at += n
+    }
+}
+
+/// Encodes one picture of the glass and its contents into `target`. Words must be fitted to `glyphs` already.
+pub fn Renderer.paint(r: Renderer, cb: Obj, target: Obj, clear: Clear, light: Light, f: anatomy.Frame, sheet: Sheet, icon: Option<Obj>, glyphs: Obj) needs { Mtl } {
+    let u = uniforms(light)
+    let rp = Mtl.pass(Mtl.c_pass())
+    let a = Mtl.at(Mtl.attachments(rp), 0)
+    Mtl.set_target(a, target)
+    Mtl.set_load(a, 2)
+    Mtl.set_store(a, 1)
+    Mtl.set_clear(a, move Clear { r: clear.r, g: clear.g, b: clear.b, a: clear.a })
+    let en = Mtl.encoder(cb, rp)
+    Mtl.set_vbytes(en, u, 32, 0)
+    Mtl.set_fbytes(en, u, 32, 0)
+    Mtl.set_pipeline(en, r.glass)
+    Mtl.draw(en, TRIANGLE, 0, 3)
+    draw(en, r.vein, f.links, RIBBON)
+    draw(en, r.dot, f.dots, QUAD)
+    if icon is .Some(t) { Mtl.set_texture(en, t, 0); draw(en, r.icon, f.icon, QUAD) }
+    Mtl.set_texture(en, glyphs, 0)
+    draw(en, r.text, sheet.words, QUAD)
+    draw(en, r.plate, f.plates, QUAD)
+    draw(en, r.text, sheet.notes, QUAD)
+    Mtl.end_encoding(en)
+}

@@ -1,0 +1,56 @@
+/// Drawing the glass off screen: one picture for the icon and for judging the look, or one after another for a clip.
+namespace venogram
+
+pub extern service Pic {
+    @objc("setUsage:") fn set_usage(d: Obj, u: u64)
+    @objc("waitUntilCompleted") fn wait_done(cb: Obj)
+    @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:") fn read_back(t: Obj, to: std.ffi.Ptr<u8>, row: u64, move r: Region, level: u64)
+    fn image_of(c: Ctx) -> Option<Obj> = "CGBitmapContextCreateImage"
+    fn png_file(url: Obj, ty: Obj, count: u64, options: Option<Obj>) -> Option<Obj> = "CGImageDestinationCreateWithURL"
+    fn add_image(d: Obj, image: Obj, options: Option<Obj>) = "CGImageDestinationAddImage"
+    fn finalize(d: Obj) -> bool = "CGImageDestinationFinalize"
+}
+
+/// `MTLTextureUsageRenderTarget` and `MTLTextureUsageShaderRead`.
+const DRAW_AND_READ: u64 = 4 | 1
+/// Behind the glass in a clip.
+pub const BACKDROP: Clear = Clear { r: 0.016, g: 0.027, b: 0.039, a: 1.0 }
+pub const NOTHING: Clear = Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+
+/// A square texture to draw into, with labels drawn for its size.
+pub struct Canvas { pub target: Obj, pub px: u64, pub atlas: Atlas, pub sheet: Sheet }
+pub fn Canvas.new(r: Renderer, px: u64) -> Canvas needs { Ct, Pic } {
+    let d = Ct.tex_desc(Ct.c_texdesc(), BGRA8, px, px, false)
+    Pic.set_usage(d, DRAW_AND_READ)
+    Canvas { target: Ct.new_texture(r.dev, d), px, atlas: Atlas.new(r.dev, px.to_f64() / SIZE), sheet: Sheet.new() }
+}
+pub fn Canvas.free(c: Canvas) needs { Rt } { Rt.release(c.target); Rt.release(c.atlas.tex) }
+
+/// Draws a scene and waits until it is there. `open` is the size of the glass within the picture.
+pub fn Canvas.draw(mut c: Canvas, r: Renderer, s: Scene, labels: Vec<anatomy.Text>, open: f64, clear: Clear) needs { Mtl, Ct, Kit, Rt, Pic } {
+    c.atlas.fit(s.frame, labels, mut c.sheet)
+    let cb = Mtl.command_buffer(r.queue)
+    r.paint(cb, c.target, clear, Light { t: s.t, scale: c.px.to_f64() / SIZE, open, film: FILM_ALONE, wave: s.wave }, s.frame, c.sheet, s.icon, c.atlas.tex)
+    Mtl.commit(cb)
+    Pic.wait_done(cb)
+}
+
+/// The drawn picture as a `CGImage`.
+pub fn Canvas.image(c: Canvas) -> Option<Obj> needs { Ct, Desk, Pic } {
+    let space = Desk.rgb()
+    defer Desk.end_space(space)
+    let .Some(b) = Ct.bitmap(0, c.px, c.px, 8, c.px * 4, space, BGRA_BITMAP) else { return .None }
+    defer Ct.end_bitmap(b)
+    let .Some(p) = Ct.bitmap_data(b) else { return .None }
+    Pic.read_back(c.target, p, c.px * 4, move Region { x: 0, y: 0, z: 0, w: c.px, h: c.px, d: 1 }, 0)
+    Pic.image_of(b)
+}
+
+/// Writes a `CGImage` as PNG. False when the file cannot be written.
+pub fn save_png(image: Obj, path: str) -> bool needs { Kit, Pic } {
+    let .Some(d) = Pic.png_file(Kit.file_url(Kit.c_url(), ns(path)), ns("public.png"), 1, .None) else { return false }
+    Pic.add_image(d, image, .None)
+    let ok = Pic.finalize(d)
+    Kit.cf_release(d)
+    ok
+}

@@ -1,0 +1,222 @@
+/// The glass on screen: one transparent panel for each display, and in it a layer that moves with the pointer.
+namespace venogram
+
+@derive(Copy) @repr(C) pub struct Affine { pub a: f64, pub b: f64, pub c: f64, pub d: f64, pub tx: f64, pub ty: f64 }
+
+pub extern service Win {
+    @objc_class("NSPanel") fn c_panel() -> Obj
+    @objc_class("NSColor") fn c_color() -> Obj
+    @objc_class("NSScreen") fn c_screen() -> Obj
+    @objc_class("CALayer") fn c_layer() -> Obj
+    @objc_class("CAMetalLayer") fn c_metal_layer() -> Obj
+    @objc_class("CATransaction") fn c_tx() -> Obj
+    @objc("screens") fn screens(c: Obj) -> Obj
+    @objc("frame") fn frame(o: Obj) -> Rect
+    @objc("backingScaleFactor") fn backing_scale(o: Obj) -> f64
+    @objc("maximumFramesPerSecond") fn max_fps(o: Obj) -> i64
+    @objc("layer") fn layer(o: Obj) -> Obj
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(w: Obj, move r: Rect, style: u64, backing: u64, defer_: bool) -> Obj
+    @objc("setOpaque:") fn set_opaque(o: Obj, b: bool)
+    @objc("clearColor") fn clear_color(c: Obj) -> Obj
+    @objc("setBackgroundColor:") fn set_bg(o: Obj, c: Obj)
+    @objc("setHasShadow:") fn set_shadow(o: Obj, b: bool)
+    @objc("setLevel:") fn set_level(o: Obj, l: i64)
+    @objc("setIgnoresMouseEvents:") fn set_ignores_mouse(o: Obj, b: bool)
+    @objc("setCollectionBehavior:") fn set_behavior(o: Obj, b: u64)
+    @objc("setHidesOnDeactivate:") fn set_hides(o: Obj, b: bool)
+    @objc("setReleasedWhenClosed:") fn set_release_on_close(o: Obj, b: bool)
+    @objc("orderFrontRegardless") fn order_front(o: Obj)
+    @objc("orderOut:") fn order_out(w: Obj, sender: Option<Obj>)
+    @objc("close") fn close(w: Obj)
+    @objc("windowNumber") fn number(w: Obj) -> i64
+    @objc("contentView") fn content_view(o: Obj) -> Obj
+    @objc("setWantsLayer:") fn set_wants_layer(o: Obj, b: bool)
+    @objc("addSublayer:") fn add_sublayer(o: Obj, l: Obj)
+    @objc("setFrame:") fn set_frame(o: Obj, move r: Rect)
+    @objc("setPosition:") fn set_position(o: Obj, move p: Pt)
+    @objc("setAffineTransform:") fn set_transform(l: Obj, move t: Affine)
+    @objc("setContentsScale:") fn set_contents_scale(o: Obj, s: f64)
+    @objc("displayLinkWithTarget:selector:") fn display_link(view: Obj, target: Obj, s: Sel) -> Obj
+    @objc("addToRunLoop:forMode:") fn add_to_runloop(l: Obj, rl: Obj, mode: Obj)
+    @objc("invalidate") fn invalidate(l: Obj)
+    @objc("setPaused:") fn pause(link: Obj, on: bool)
+    @objc("timestamp") fn timestamp(l: Obj) -> f64
+    @objc("targetTimestamp") fn target_timestamp(l: Obj) -> f64
+    @objc("begin") fn tx_begin(c: Obj)
+    @objc("commit") fn tx_commit(c: Obj)
+    @objc("setDisableActions:") fn tx_no_actions(c: Obj, b: bool)
+    @objc("setDevice:") fn set_device(l: Obj, d: Obj)
+    @objc("setPixelFormat:") fn set_format(l: Obj, f: u64)
+    @objc("setColorspace:") fn set_colorspace(l: Obj, space: Option<Obj>)
+    @objc("setDrawableSize:") fn set_drawable_size(l: Obj, move s: Pt)
+    @objc("setPresentsWithTransaction:") fn set_with_tx(l: Obj, b: bool)
+    @objc("nextDrawable") fn next_drawable(l: Obj) -> Option<Obj>
+    @objc("texture") fn texture(d: Obj) -> Obj
+    @objc("present") fn present(d: Obj)
+    @objc("waitUntilScheduled") fn wait_scheduled(b: Obj)
+    fn colorspace(name: Obj) -> Option<Obj> = "CGColorSpaceCreateWithName"
+}
+
+/// Borderless and nonactivating, so a click on the glass never takes the focus from the app below.
+const PANEL_STYLE: u64 = 128
+const BUFFERED: u64 = 2
+/// Above the menu bar and full-screen apps.
+const PANEL_LEVEL: i64 = 1000
+/// canJoinAllSpaces, stationary, ignoresCycle, fullScreenAuxiliary.
+const EVERYWHERE: u64 = 1 | 16 | 64 | 256
+/// The glass is never scaled to nothing, because that cannot be inverted.
+const TINY: f64 = 0.001
+
+/// One display, or half of one with `--split`.
+struct Pane { frame: Rect, win: Obj, number: i64, lens: Obj, metal: Obj, link: Obj, hz: f64, scale: f64, live: bool, atlas: Atlas, shown: bool }
+
+/// What to show in this frame.
+pub struct Scene { pub frame: anatomy.Frame, pub icon: Option<Obj>, pub t: f64, pub wave: f64 }
+
+pub struct Overlay { panes: Vec<Pane>, sheet: Sheet, target: Obj, mode: Obj, linked: Option<u64>, fallback: bool, split: bool, catching: bool }
+
+pub fn Overlay.new(target: Obj, mode: Obj, fallback: bool, split: bool) -> Overlay {
+    Overlay { panes: [], sheet: Sheet.new(), target, mode, linked: .None, fallback, split, catching: false }
+}
+
+/// Makes a panel for every display as they are now, and drops the old ones.
+pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Win, Back, Kit, Rt, Ct } {
+    for i in 0..o.panes.len() {
+        Win.invalidate(o.panes[i].link)
+        Rt.release(o.panes[i].link)
+        Win.close(o.panes[i].win)
+        Rt.release(o.panes[i].win)
+        Rt.release(o.panes[i].lens)
+        Rt.release(o.panes[i].metal)
+        Rt.release(o.panes[i].atlas.tex)
+    }
+    o.panes.clear()
+    o.linked = .None
+    let screens = Win.screens(Win.c_screen())
+    for i in 0..Kit.count(screens) {
+        let s = Kit.item(screens, i)
+        let f = Win.frame(s)
+        if o.split {
+            o.panes.push(o.pane(r, s, Rect { x: f.x, y: f.y, w: f.w * 0.5, h: f.h }))
+            o.panes.push(o.pane(r, s, Rect { x: f.x + f.w * 0.5, y: f.y, w: f.w * 0.5, h: f.h }))
+        } else { o.panes.push(o.pane(r, s, f)) }
+    }
+}
+
+fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { Win, Back, Kit, Rt, Ct } {
+    let scale = Win.backing_scale(screen)
+    let win = Win.init_window(Kit.alloc(Win.c_panel()), move Rect { x: f.x, y: f.y, w: f.w, h: f.h }, PANEL_STYLE, BUFFERED, false)
+    Win.set_opaque(win, false)
+    Win.set_bg(win, Win.clear_color(Win.c_color()))
+    Win.set_shadow(win, false)
+    Win.set_level(win, PANEL_LEVEL)
+    Win.set_ignores_mouse(win, true)
+    Win.set_hides(win, false)
+    Win.set_release_on_close(win, false)
+    Win.set_behavior(win, EVERYWHERE)
+    let root = Win.content_view(win)
+    Win.set_wants_layer(root, true)
+    let lens = Kit.new(Win.c_layer())
+    Win.set_frame(lens, move Rect { x: 0.0, y: 0.0, w: SIZE, h: SIZE })
+    let live = false
+    if !o.fallback { if backdrop(scale) is .Some(b) { Win.add_sublayer(lens, b); live = true } }
+    let metal = Kit.new(Win.c_metal_layer())
+    Win.set_device(metal, r.dev)
+    Win.set_format(metal, BGRA8)
+    let space = Win.colorspace(ns("kCGColorSpaceSRGB"))
+    Win.set_colorspace(metal, space)
+    if space is .Some(c) { Kit.cf_release(c) }
+    Win.set_opaque(metal, false)
+    Win.set_frame(metal, move Rect { x: 0.0, y: 0.0, w: SIZE, h: SIZE })
+    Win.set_contents_scale(metal, scale)
+    Win.set_drawable_size(metal, move Pt { x: SIZE * scale, y: SIZE * scale })
+    // The picture and the position of the glass must reach the display in the same frame.
+    Win.set_with_tx(metal, true)
+    Win.add_sublayer(lens, metal)
+    Win.add_sublayer(Win.layer(root), lens)
+    let link = Win.display_link(root, o.target, Rt.sel(c"tick:"))
+    let _ = Rt.retain(link)
+    Win.add_to_runloop(link, Kit.main_runloop(Kit.c_runloop()), o.mode)
+    Win.pause(link, true)
+    Pane { frame: f, win, number: Win.number(win), lens, metal, link, hz: Win.max_fps(screen).to_f64(), scale, live, atlas: Atlas.new(r.dev, scale), shown: false }
+}
+
+/// The pane that holds `p`, or the nearest thing to it.
+fn Overlay.pane_at(o: Overlay, p: Pt) -> u64 {
+    for i in 0..o.panes.len() { if o.panes[i].frame.has(p) { return i } }
+    o.linked ?? 0
+}
+
+/// Window number of the panel at `p`, for looking below it.
+pub fn Overlay.number_at(o: Overlay, p: Pt) -> i64 { if o.panes.is_empty() { 0 } else { o.panes[o.pane_at(p)].number } }
+pub fn Overlay.live(o: Overlay) -> bool { for p in o.panes { if p.live { return true } }; false }
+pub fn Overlay.hz(o: Overlay) -> f64 { let hz: f64 = 60.0; for p in o.panes { hz = std.num.max(hz, p.hz) }; hz }
+pub fn Overlay.texts_drawn(o: Overlay) -> u64 { let n: u64 = 0; for p in o.panes { n += p.atlas.drawn }; n }
+pub fn Overlay.describe(o: Overlay) -> str {
+    let s = ""
+    for p in o.panes { s.push(" ${p.frame.w}x${p.frame.h}@${p.scale}/${p.hz}") }
+    s
+}
+/// The middle of the display that holds `p`.
+pub fn Overlay.middle(o: Overlay, p: Pt) -> Pt { if o.panes.is_empty() { p } else { o.panes[o.pane_at(p)].frame.middle() } }
+/// Everything the panels cover on the first display, whole even with `--split`.
+pub fn Overlay.first_display(o: Overlay) -> Rect {
+    if o.panes.is_empty() { return Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let f = o.panes[0].frame
+    Rect { x: f.x, y: f.y, w: if o.split { f.w * 2.0 } else { f.w }, h: f.h }
+}
+
+/// When the display that runs the link showed its last frame, and when it shows the next.
+pub fn Overlay.times(o: Overlay) -> Option<(f64, f64)> needs { Win } {
+    match o.linked { .Some(i) => .Some((Win.timestamp(o.panes[i].link), Win.target_timestamp(o.panes[i].link))), .None => .None }
+}
+
+/// Whether the panels take clicks and scrolling.
+pub fn Overlay.catch_mouse(mut o: Overlay, on: bool) needs { Win } {
+    if o.catching == on { return }
+    o.catching = on
+    for p in o.panes { Win.set_ignores_mouse(p.win, !on) }
+}
+
+/// Draws the glass at `at`, `open` times its size, on every display that it touches.
+pub fn Overlay.show(mut o: Overlay, r: Renderer, at: Pt, open: f64, s: Scene, labels: Vec<anatomy.Text>) needs { Win, Mtl, Ct, Kit, Rt } {
+    if o.panes.is_empty() { return }
+    let here = o.pane_at(at)
+    let reach = SIZE * 0.5
+    let size = std.num.max(TINY, open)
+    Win.tx_begin(Win.c_tx())
+    Win.tx_no_actions(Win.c_tx(), true)
+    for i in 0..o.panes.len() {
+        let f = o.panes[i].frame
+        let touched = i == here || at.x + reach > f.x && at.x - reach < f.x + f.w && at.y + reach > f.y && at.y - reach < f.y + f.h
+        if touched {
+            Win.set_position(o.panes[i].lens, move Pt { x: at.x - f.x, y: at.y - f.y })
+            Win.set_transform(o.panes[i].lens, move Affine { a: size, b: 0.0, c: 0.0, d: size, tx: 0.0, ty: 0.0 })
+            o.panes[i].atlas.fit(s.frame, labels, mut o.sheet)
+            if Win.next_drawable(o.panes[i].metal) is .Some(d) {
+                let cb = Mtl.command_buffer(r.queue)
+                let light = Light { t: s.t, scale: o.panes[i].scale, open: 1.0, film: if o.panes[i].live { FILM } else { FILM_ALONE }, wave: s.wave }
+                r.paint(cb, Win.texture(d), Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, light, s.frame, o.sheet, s.icon, o.panes[i].atlas.tex)
+                Mtl.commit(cb)
+                Win.wait_scheduled(cb)
+                Win.present(d)
+            }
+            // Only now, so that a panel never appears with an old picture.
+            if !o.panes[i].shown { Win.order_front(o.panes[i].win); o.panes[i].shown = true }
+        } else if o.panes[i].shown { Win.order_out(o.panes[i].win, .None); o.panes[i].shown = false }
+    }
+    Win.tx_commit(Win.c_tx())
+    if o.linked != Option.Some(here) {
+        if o.linked is .Some(old) { Win.pause(o.panes[old].link, true) }
+        Win.pause(o.panes[here].link, false)
+        o.linked = .Some(here)
+    }
+}
+
+/// Takes the glass off every display and stops the clock.
+pub fn Overlay.hide(mut o: Overlay) needs { Win } {
+    o.catch_mouse(false)
+    if o.linked is .Some(i) { Win.pause(o.panes[i].link, true) }
+    o.linked = .None
+    for i in 0..o.panes.len() { if o.panes[i].shown { Win.order_out(o.panes[i].win, .None); o.panes[i].shown = false } }
+}
