@@ -12,7 +12,7 @@ Measured on 2026-12-30 on the machine described below. Every on-screen run used 
 |---|---|---|
 | A clean clone builds with one command | Yes | `scripts/build.sh` in a fresh clone in `/tmp`, compiler download included: 27 s. Also with Apple's Command Line Tools alone |
 | Works over five real apps | Yes | `scripts/check-tour.sh`: Finder, Terminal with child processes, a Chromium browser, Calculator, two Electron apps. No crash, no permission |
-| Holds the refresh rate | 0 of 547 intervals missed | `check-screen.sh orbit`, 9 s of movement at 60 Hz with the sampler and `nettop` running. A gap over 1.5 periods counts as missed. Frame 0.36 ms at the median, 1.44 ms at the 99th percentile. 0 of 550 with every CPU core busy. Crossing two panels, `split`: 0 of 286 |
+| Holds the refresh rate | 0 of 547 intervals missed | `check-screen.sh orbit`, 9 s of movement at 60 Hz with the sampler and `nettop` running. A gap over 1.5 periods counts as missed. Frame 0.36 ms at the median, 1.44 ms at the 99th percentile. 0 of 550 with every CPU core busy. Crossing two panels, `split`: 0 of 286. While another app goes full screen, `full`: 1 of 525, 35 ms, at the change of Space |
 | Idle CPU | 0.02 percent of one core, 0 wakeups in 15 s | `check-screen.sh idle`, read from outside the process. `nettop` is gone 6 s after a look (`rest`) |
 | Data matches `lsof` and `ps` | Yes, 11 of 11 | `scripts/check-data.sh`: child pids, files, socket ends, memory, CPU seconds, a `URLSession` connection |
 | Quitting apps, closing windows, lost displays | No crash | `check-screen.sh leave`. The lost display is half of the real one, taken away while the glass is open |
