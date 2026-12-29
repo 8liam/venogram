@@ -1,0 +1,90 @@
+/// Puts an item in the menu bar for three seconds, picks each entry through AppKit's own action path and
+/// reports which callbacks ran. The menu is never opened, so nothing appears over the person's work.
+/// Argument: LOGFILE
+namespace menu
+
+@derive(Copy, Eq) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct Sel { priv raw: u64 }
+
+pub extern service Ns {
+    @objc_class("NSApplication") fn c_app() -> Obj
+    @objc_class("NSObject") fn c_object() -> Obj
+    @objc_class("NSStatusBar") fn c_bar() -> Obj
+    @objc_class("NSMenu") fn c_menu() -> Obj
+    @objc_class("NSMenuItem") fn c_item() -> Obj
+    @objc_class("NSString") fn c_string() -> Obj
+    @objc_class("NSImage") fn c_image() -> Obj
+    @objc_class("NSDate") fn c_date() -> Obj
+    @objc("new") fn new(c: Obj) -> Obj
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("sharedApplication") fn app(c: Obj) -> Obj
+    @objc("setActivationPolicy:") fn policy(a: Obj, p: i64) -> bool
+    @objc("finishLaunching") fn launched(a: Obj)
+    @objc("systemStatusBar") fn bar(c: Obj) -> Obj
+    @objc("statusItemWithLength:") fn status_item(b: Obj, len: f64) -> Obj
+    @objc("button") fn button(i: Obj) -> Obj
+    @objc("isVisible") fn visible(i: Obj) -> bool
+    @objc("setImage:") fn set_image(b: Obj, i: Obj)
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(c: Obj, n: Obj, d: Obj) -> Option<Obj>
+    @objc("setTemplate:") fn template(i: Obj, on: bool)
+    @objc("setMenu:") fn set_menu(i: Obj, m: Obj)
+    @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Obj
+    @objc("initWithTitle:action:keyEquivalent:") fn init_item(i: Obj, t: Obj, a: Sel, k: Obj) -> Obj
+    @objc("setTarget:") fn target(i: Obj, t: Obj)
+    @objc("setTag:") fn set_tag(i: Obj, t: i64)
+    @objc("tag") fn tag(i: Obj) -> i64
+    @objc("setState:") fn set_state(i: Obj, s: i64)
+    @objc("state") fn state(i: Obj) -> i64
+    @objc("addItem:") fn add(m: Obj, i: Obj)
+    @objc("itemAtIndex:") fn item_at(m: Obj, i: i64) -> Obj
+    @objc("numberOfItems") fn count(m: Obj) -> i64
+    @objc("performActionForItemAtIndex:") fn pick(m: Obj, i: i64)
+    @objc("dateWithTimeIntervalSinceNow:") fn soon(c: Obj, s: f64) -> Obj
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next(a: Obj, mask: u64, until: Obj, mode: Obj, deq: bool) -> Option<Obj>
+    @objc("sendEvent:") fn send(a: Obj, e: Obj)
+    fn sel(n: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn new_class(sup: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn add_method(c: Obj, s: Sel, imp: std.ffi.CFn<fn(u64, u64, Obj) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn register(c: Obj) = "objc_registerClassPair"
+    fn now() -> f64 = "CACurrentMediaTime"
+    @c_symbol("menu_pick") fn pick_imp() -> std.ffi.CFn<fn(u64, u64, Obj) -> ()>
+}
+
+/// Every entry has the same action. Its tag says what it is, and its tick is the state, so the callback needs no globals.
+@c_fn("menu_pick")
+pub fn picked(_this: u64, _cmd: u64, item: Obj) { provide { Ns } { Ns.set_state(item, 1 - Ns.state(item)) } }
+
+fn s(c: std.ffi.CStr) -> Obj needs { Ns } { Ns.string(Ns.c_string(), c) }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Ns } {
+        let args = std.os.args()
+        let app = Ns.app(Ns.c_app())
+        let _ = Ns.policy(app, 1)
+        Ns.launched(app)
+        let .Some(cls) = Ns.new_class(Ns.c_object(), c"VenogramMenuTarget", 0) else { return 2 }
+        let _ = Ns.add_method(cls, Ns.sel(c"pick:"), Ns.pick_imp(), c"v@:@")
+        Ns.register(cls)
+        let target = Ns.new(cls)
+        let item = Ns.status_item(Ns.bar(Ns.c_bar()), -1.0)
+        if Ns.symbol(Ns.c_image(), s(c"waveform.path.ecg"), s(c"Venogram")) is .Some(i) { Ns.template(i, true); Ns.set_image(Ns.button(item), i) }
+        let menu = Ns.new(Ns.c_menu())
+        let titles: [std.ffi.CStr; 4] = [c"Hold right Option to look", c"Sound", c"Save a clip...", c"Quit Venogram"]
+        for i in 0..4 {
+            let m = Ns.init_item(Ns.alloc(Ns.c_item()), s(titles[i]), Ns.sel(c"pick:"), s(c""))
+            Ns.target(m, target)
+            Ns.set_tag(m, i.to_i64())
+            Ns.add(menu, m)
+        }
+        Ns.set_menu(item, menu)
+        let t0 = Ns.now()
+        while Ns.now() - t0 < 2.0 { if Ns.next(app, std.u64.MAX, Ns.soon(Ns.c_date(), 0.2), s(c"kCFRunLoopDefaultMode"), true) is .Some(e) { Ns.send(app, e) } }
+        let ran: u64 = 0
+        for i in 0..4 { Ns.pick(menu, i.to_i64()); if Ns.state(Ns.item_at(menu, i.to_i64())) == 1 { ran += 1 } }
+        let line = "status item visible=${Ns.visible(item)} entries=${Ns.count(menu)} callbacks ran=$ran\n"
+        let b = std.bytes.Bytes.new()
+        b.push_str(line)
+        try { std.sys.Fs.write(args[0], b.into_vec())? } catch { std.sys.IoError { .. } => return 3 }
+        0
+    }
+}

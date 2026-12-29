@@ -1,0 +1,23 @@
+/// Finds one private function that exists and one that does not, and calls the first.
+namespace lookup
+
+extern service Sym {
+    fn find(from: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn display() -> u32 = "CGMainDisplayID"
+    @indirect fn call_connection(fp: u64) -> i32
+}
+
+/// The default search order of `dlsym`.
+const ANYWHERE: i64 = -2
+
+pub fn main() {
+    provide { std.sys.Host, std.Unsafe } {
+        provide { Sym } {
+            let _ = Sym.display()
+            let there = Sym.find(ANYWHERE, c"_CGSDefaultConnection")
+            let gone = Sym.find(ANYWHERE, c"CGSNoSuchFunction")
+            let id = if there == 0 { 0 } else { Sym.call_connection(there) }
+            std.sys.Stdio.eprintln("private function found=${there != 0} returned a connection=${id != 0}, made-up function found=${gone != 0}")
+        }
+    }
+}

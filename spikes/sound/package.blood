@@ -1,0 +1,10 @@
+/// Spike: interface sounds made in pure Blood and played from memory.
+Package {
+    name: "sound"
+    entry: "sound.main"
+    ffi: Ffi {
+        symbols: ["NSData", "NSSound", "alloc", "dataWithBytes:length:", "initWithData:", "setVolume:", "play", "isPlaying", "duration", "CACurrentMediaTime",
+            "NSString", "NSURL", "stringWithUTF8String:", "fileURLWithPath:", "AudioServicesCreateSystemSoundID", "AudioServicesPlaySystemSound"]
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "AudioToolbox", "Foundation"] }
+    }
+}

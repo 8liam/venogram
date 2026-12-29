@@ -1,0 +1,79 @@
+/// Text: Core Text draws each distinct string once into a small bitmap, which is copied into one
+/// shared texture. Later frames only draw quads.
+namespace lens
+
+@derive(Copy) @repr(C) pub struct Region { pub x: u64, pub y: u64, pub z: u64, pub w: u64, pub h: u64, pub d: u64 }
+@derive(Copy) @repr(transparent) pub struct Ctx { priv raw: u64 }
+
+pub extern service Ct {
+    fn line(s: Obj) -> Obj = "CTLineCreateWithAttributedString"
+    fn width(l: Obj, mut asc: f64, mut desc: f64, mut lead: f64) -> f64 = "CTLineGetTypographicBounds"
+    fn draw(l: Obj, c: Ctx) = "CTLineDraw"
+    fn cf_release(o: Obj) = "CFRelease"
+    fn bitmap(data: u64, w: u64, h: u64, bits: u64, row: u64, space: u64, info: u32) -> Option<Ctx> = "CGBitmapContextCreate"
+    fn bitmap_data(c: Ctx) -> Option<std.ffi.Ptr<u8>> = "CGBitmapContextGetData"
+    fn end_bitmap(c: Ctx) = "CGContextRelease"
+    fn scale(c: Ctx, x: f64, y: f64) = "CGContextScaleCTM"
+    fn text_position(c: Ctx, x: f64, y: f64) = "CGContextSetTextPosition"
+    fn gray(c: Ctx, g: f64, a: f64) = "CGContextSetGrayFillColor"
+    fn smooth(c: Ctx, on: bool) = "CGContextSetShouldSmoothFonts"
+    @objc_class("NSFont") fn c_font() -> Obj
+    @objc_class("NSDictionary") fn c_dict() -> Obj
+    @objc_class("NSAttributedString") fn c_attr() -> Obj
+    @objc_class("MTLTextureDescriptor") fn c_texdesc() -> Obj
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn font(c: Obj, size: f64, weight: f64) -> Obj
+    @objc("dictionaryWithObjects:forKeys:count:") fn dict(c: Obj, @ptr v: [Obj], @ptr k: [Obj], n: u64) -> Obj
+    @objc("initWithString:attributes:") fn attributed(a: Obj, s: Obj, d: Obj) -> Obj
+    @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn tex_desc(c: Obj, f: u64, w: u64, h: u64, m: bool) -> Obj
+    @objc("newTextureWithDescriptor:") fn new_texture(d: Obj, desc: Obj) -> Obj
+    @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") fn upload(t: Obj, move r: Region, level: u64, bytes: std.ffi.Ptr<u8>, row: u64)
+    @objc("setFragmentTexture:atIndex:") fn set_texture(e: Obj, t: Obj, i: u64)
+}
+
+pub const ATLAS: u64 = 1024
+@derive(Copy) pub struct Glyphs { pub u0: f32, pub v0: f32, pub u1: f32, pub v1: f32, pub w: f32, pub h: f32 }
+@derive(Copy, Eq) pub enum Face { Title, Strong, Body, Small }
+pub struct Atlas { pub tex: Obj, scale: f64, x: u64, y: u64, row: u64, map: Map<str, Glyphs>, pub misses: u64 }
+
+pub fn Atlas.new(dev: Obj, scale: f64) -> Atlas needs { Ct } {
+    Atlas { tex: Ct.new_texture(dev, Ct.tex_desc(Ct.c_texdesc(), 10, ATLAS, ATLAS, false)), scale, x: 1, y: 1, row: 0, map: Map.new<str, Glyphs>(), misses: 0 }
+}
+
+/// Looks `s` up, drawing it on first use. When the texture is full everything is dropped and redrawn.
+pub fn Atlas.get(mut a: Atlas, face: Face, s: str) -> Glyphs needs { Ct, Kit, Rt } {
+    let tag = match face { .Title => "t", .Strong => "g", .Body => "b", .Small => "s" }
+    let key = "$tag$s"
+    if a.map.get_view(key) is .Some(g) { return Glyphs { u0: g.u0, v0: g.v0, u1: g.u1, v1: g.v1, w: g.w, h: g.h } }
+    a.misses += 1
+    let (size, weight): (f64, f64) = match face { .Title => (17.0, 0.40), .Strong => (12.5, 0.30), .Body => (12.0, 0.23), .Small => (10.5, 0.23) }
+    let font = Ct.font(Ct.c_font(), size, weight)
+    let ks: [Obj; 2] = [ns("NSFont"), ns("CTForegroundColorFromContext")]
+    let vs: [Obj; 2] = [font, Kit.boolean(Kit.c_number(), true)]
+    let attr = Ct.attributed(Kit.alloc(Ct.c_attr()), ns(s), Ct.dict(Ct.c_dict(), vs, ks, 2))
+    let line = Ct.line(attr)
+    let asc: f64 = 0.0
+    let desc: f64 = 0.0
+    let lead: f64 = 0.0
+    let wide = Ct.width(line, mut asc, mut desc, mut lead)
+    let pw = std.num.min((wide * a.scale).to_u64() + 3, ATLAS - 2)
+    let ph = ((asc + desc) * a.scale).to_u64() + 3
+    if a.x + pw + 1 > ATLAS { a.x = 1; a.y += a.row + 1; a.row = 0 }
+    if a.y + ph + 1 > ATLAS { a.x = 1; a.y = 1; a.row = 0; a.map.clear() }
+    if Ct.bitmap(0, pw, ph, 8, pw, 0, 7) is .Some(c) {
+        Ct.scale(c, a.scale, a.scale)
+        Ct.smooth(c, false)
+        Ct.gray(c, 1.0, 1.0)
+        Ct.text_position(c, 1.0 / a.scale, desc + 1.0 / a.scale)
+        Ct.draw(line, c)
+        if Ct.bitmap_data(c) is .Some(p) { Ct.upload(a.tex, move Region { x: a.x, y: a.y, z: 0, w: pw, h: ph, d: 1 }, 0, p, pw) }
+        Ct.end_bitmap(c)
+    }
+    Ct.cf_release(line)
+    Rt.release(attr)
+    let n = ATLAS.to_f32()
+    let g = Glyphs { u0: a.x.to_f32() / n, v0: a.y.to_f32() / n, u1: (a.x + pw).to_f32() / n, v1: (a.y + ph).to_f32() / n, w: pw.to_f32() / a.scale.to_f32(), h: ph.to_f32() / a.scale.to_f32() }
+    a.x += pw + 1
+    if ph > a.row { a.row = ph }
+    a.map.insert(move key, g)
+    g
+}

@@ -1,0 +1,72 @@
+namespace lens
+
+/// Diameter of the glass in points.
+pub const D: f64 = 500.0
+const MESH_N: u64 = 28
+const ZOOM: f64 = 0.95
+const BEND: f64 = 0.135
+const POWER: f64 = 6.0
+
+pub fn ns(s: str) -> Obj needs { Kit } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_str(s)? } catch { std.Malformed { .. } => std.ffi.cstr_static("") }
+        Kit.string(Kit.c_string(), c)
+    }
+}
+
+pub fn num(v: f64) -> Obj needs { Kit } { Kit.num(Kit.c_number(), v) }
+
+/// Live refraction without reading a pixel: a WindowServer backdrop, a tone curve and a warp mesh.
+pub fn backdrop(scale: f64) -> Option<Obj> needs { Kit, Rt } {
+    let .Some(cb) = Rt.cls(c"CABackdropLayer") else { return .None }
+    let .Some(cf) = Rt.cls(c"CAFilter") else { return .None }
+    let .Some(cm) = Rt.cls(c"CAMeshTransform") else { return .None }
+    let b = Kit.layer(cb)
+    Kit.set_frame(b, move Rect { x: 0.0, y: 0.0, w: D, h: D })
+    let yes = Kit.boolean(Kit.c_number(), true)
+    Kit.set_value(b, yes, ns("windowServerAware"))
+    Kit.set_value(b, num(scale), ns("scale"))
+    let blur = Kit.filter(cf, ns("gaussianBlur"))
+    Kit.set_value(blur, num(1.0), ns("inputRadius"))
+    let curve = Kit.filter(cf, ns("luminanceCurveMap"))
+    let pts: [Obj; 4] = [num(0.0), num(-0.4), num(1.9), num(0.0)]
+    Kit.set_value(curve, Kit.array(Kit.c_array(), pts, 4), ns("inputValues"))
+    Kit.set_value(curve, num(1.0), ns("inputAmount"))
+    let tint = Kit.filter(cf, ns("colorMatrix"))
+    let m = ColorMatrix { m: [
+        0.126, 0.248, 0.046, 0.0, 0.0,
+        0.240, 0.472, 0.088, 0.0, 0.0,
+        0.285, 0.560, 0.105, 0.0, 0.0,
+        0.0, 0.0, 0.0, 1.0, 0.0,
+    ] }
+    Kit.set_value(tint, Kit.matrix_value(Kit.c_value(), m, c"{CAColorMatrix=ffffffffffffffffffff}"), ns("inputColorMatrix"))
+    let fs: [Obj; 3] = [blur, curve, tint]
+    Kit.set_filters(b, Kit.array(Kit.c_array(), fs, 3))
+    // A square grid squeezed onto the disc. A polar mesh with a degenerate centre makes WindowServer
+    // draw spikes across the display, so every quad here keeps a real area.
+    let w = MESH_N + 1
+    let vs: Vec<MeshVertex> = Vec.with_capacity<MeshVertex>(w * w)
+    for j in 0..w {
+        for i in 0..w {
+            let gx = i.to_f64() / MESH_N.to_f64() * 2.0 - 1.0
+            let gy = j.to_f64() / MESH_N.to_f64() * 2.0 - 1.0
+            let dx = gx * std.f64.sqrt(1.0 - gy * gy * 0.5)
+            let dy = gy * std.f64.sqrt(1.0 - gx * gx * 0.5)
+            let r = std.f64.sqrt(dx * dx + dy * dy)
+            // The coefficient stays under 1 / 7, so the curve never turns back and the rim never mirrors.
+            let k = ZOOM * (1.0 - BEND * std.f64.pow(r, POWER))
+            vs.push(MeshVertex { fx: 0.5 + dx * k * 0.5, fy: 0.5 + dy * k * 0.5, x: 0.5 + dx * 0.5, y: 0.5 + dy * 0.5, z: 0.0 })
+        }
+    }
+    let faces: Vec<MeshFace> = Vec.with_capacity<MeshFace>(MESH_N * MESH_N)
+    for j in 0..MESH_N {
+        for i in 0..MESH_N {
+            let a = (j * w + i).to_u32()
+            faces.push(MeshFace { i: [a, a + 1, a + w.to_u32() + 1, a + w.to_u32()], w: [0.0, 0.0, 0.0, 0.0] })
+        }
+    }
+    let mesh = Kit.mesh(cm, vs.len(), vs.view_of(), faces.len(), faces.view_of(), ns("none"))
+    Kit.set_value(b, mesh, ns("meshTransform"))
+    .Some(b)
+}
+

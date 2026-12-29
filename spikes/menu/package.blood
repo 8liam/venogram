@@ -1,0 +1,13 @@
+/// Spike: a menu bar item with working actions, in pure Blood.
+Package {
+    name: "menu"
+    entry: "menu.main"
+    ffi: Ffi {
+        symbols: ["menu_pick", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "sel_registerName", "CACurrentMediaTime",
+            "NSApplication", "NSObject", "NSStatusBar", "NSMenu", "NSMenuItem", "NSString", "NSImage", "NSDate", "NSEvent", "new", "alloc", "sharedApplication", "setActivationPolicy:", "finishLaunching",
+            "systemStatusBar", "statusItemWithLength:", "button", "setImage:", "imageWithSystemSymbolName:accessibilityDescription:", "setTemplate:", "setMenu:", "stringWithUTF8String:",
+            "initWithTitle:action:keyEquivalent:", "setTarget:", "setTag:", "tag", "addItem:", "setSubmenu:", "setState:", "state", "separatorItem", "performActionForItemAtIndex:", "numberOfItems",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "dateWithTimeIntervalSinceNow:", "itemAtIndex:", "window", "windowNumber", "isVisible"]
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "Foundation"] }
+    }
+}

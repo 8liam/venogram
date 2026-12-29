@@ -1,0 +1,57 @@
+/// A worker blocks on a channel for five seconds, then answers three orders with a timed wait between
+/// samples. Prints CPU time and context switches, and how fast an order reaches the worker.
+namespace threads
+
+@derive(Copy) @repr(C) struct Usage { v: [i64; 18] }
+extern service Os { fn getrusage(who: i32, mut r: Usage) -> i32 = "getrusage" }
+enum Order { Watch(i32), Rest, Quit }
+
+fn spent() -> (f64, i64) needs { Os } {
+    let r = Usage { v: [0; 18] }
+    let _ = Os.getrusage(0, mut r)
+    (((r.v[0] + r.v[2]) * 1000000 + (r.v[1] & 0xFFFFFFFF) + (r.v[3] & 0xFFFFFFFF)).to_f64() / 1000.0, r.v[16] + r.v[17])
+}
+
+fn worker(orders: std.sync.Channel<Order>, out: std.sync.Channel<u64>) -> u64 {
+    let watching = false
+    let samples: u64 = 0
+    loop {
+        let next: Option<Order> = if watching {
+            try { .Some(orders.recv_timeout(100_000_000)?) } catch { std.sync.RecvTimeoutError.Timeout => .None, std.sync.RecvTimeoutError.Closed => return samples }
+        } else {
+            try { .Some(orders.recv()?) } catch { std.sync.ChannelClosed { .. } => return samples }
+        }
+        match next {
+            .Some(.Watch(_)) => { watching = true; let _ = out.try_send(std.perf.now_ns()) },
+            .Some(.Rest) => watching = false,
+            .Some(.Quit) => return samples,
+            .None => samples += 1,
+        }
+    }
+}
+
+pub fn main() {
+    provide { std.sys.Host, Os, std.tasks.PoolTasks } {
+        let orders: std.sync.Channel<Order> = std.sync.Channel.new<Order>(8)
+        let out: std.sync.Channel<u64> = std.sync.Channel.new<u64>(8)
+        let samples = scope {
+            let job = fork { worker(orders, out) }
+            std.sys.Clock.sleep(std.time.millis(200))
+            let (c0, s0) = spent()
+            std.sys.Clock.sleep(std.time.seconds(5))
+            let (c1, s1) = spent()
+            std.sys.Stdio.eprintln("worker resting for 5 s: ${c1 - c0} ms of CPU, ${s1 - s0} context switches in the whole process")
+            let t0 = std.perf.now_ns()
+            let _ = orders.try_send(.Watch(1))
+            let seen = out.recv() ?? 0
+            std.sys.Stdio.eprintln("order reached the worker after ${(seen - t0).to_f64() / 1000.0} us")
+            std.sys.Clock.sleep(std.time.millis(1050))
+            let _ = orders.try_send(.Rest)
+            let _ = orders.try_send(.Quit)
+            std.tasks.Task.join_ok(move job)
+        }
+        std.sys.Stdio.eprintln("samples in 1.05 s at one per 100 ms: $samples")
+        let _ = std.sync.Channel.into_vec(move orders)
+        let _ = std.sync.Channel.into_vec(move out)
+    }
+}

@@ -1,0 +1,2 @@
+/// Spike: what a worker thread costs while it waits for orders.
+Package { name: "threads", entry: "threads.main", ffi: Ffi { symbols: ["getrusage"] } }

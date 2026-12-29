@@ -1,0 +1,92 @@
+/// Clip export without any permission: the scene is rendered again into pixel buffers and written as
+/// an MP4 by AVFoundation. The window behind the glass is not in the clip, because reading it would
+/// need Screen Recording.
+namespace lens
+
+pub const CLIP: u64 = 1080
+@derive(Copy) @repr(C) pub struct CMTime { pub value: i64, pub scale: i32, pub flags: u32, pub epoch: i64 }
+
+pub extern service Film {
+    @objc_class("NSURL") fn c_url() -> Obj
+    @objc_class("AVAssetWriter") fn c_writer() -> Obj
+    @objc_class("AVAssetWriterInput") fn c_input() -> Obj
+    @objc_class("AVAssetWriterInputPixelBufferAdaptor") fn c_adaptor() -> Obj
+    @objc("fileURLWithPath:") fn file_url(c: Obj, p: Obj) -> Obj
+    @objc("initWithURL:fileType:error:") fn init_writer(w: Obj, url: Obj, ty: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("assetWriterInputWithMediaType:outputSettings:") fn input(c: Obj, media: Obj, settings: Obj) -> Obj
+    @objc("assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sourcePixelBufferAttributes:") fn adaptor(c: Obj, i: Obj, attrs: Obj) -> Obj
+    @objc("addInput:") fn add_input(w: Obj, i: Obj)
+    @objc("startWriting") fn start(w: Obj) -> bool
+    @objc("startSessionAtSourceTime:") fn start_session(w: Obj, move t: CMTime)
+    @objc("isReadyForMoreMediaData") fn ready(i: Obj) -> bool
+    @objc("appendPixelBuffer:withPresentationTime:") fn append(a: Obj, b: Obj, move t: CMTime) -> bool
+    @objc("pixelBufferPool") fn pool(a: Obj) -> Option<Obj>
+    @objc("markAsFinished") fn finish_input(i: Obj)
+    @objc("finishWritingWithCompletionHandler:") fn finish(w: Obj, b: objc.ObjcBlock<fn() -> ()>)
+    @objc_block("repeatable") fn done(f: () -> ()) -> objc.ObjcBlock<fn() -> ()>
+    @objc("status") fn status(w: Obj) -> i64
+    @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:") fn read_back(t: Obj, to: u64, row: u64, move r: Region, level: u64)
+    @objc("waitUntilCompleted") fn wait_done(cb: Obj)
+    @objc("setUsage:") fn set_usage(d: Obj, u: u64)
+    fn new_buffer(alloc: u64, pool: Obj, mut out: Option<Obj>) -> i32 = "CVPixelBufferPoolCreatePixelBuffer"
+    fn lock(b: Obj, flags: u64) -> i32 = "CVPixelBufferLockBaseAddress"
+    fn unlock(b: Obj, flags: u64) -> i32 = "CVPixelBufferUnlockBaseAddress"
+    fn base(b: Obj) -> u64 = "CVPixelBufferGetBaseAddress"
+    fn row_bytes(b: Obj) -> u64 = "CVPixelBufferGetBytesPerRow"
+}
+
+fn pair(k: str, v: Obj) -> (Obj, Obj) needs { Kit } { (ns(k), v) }
+fn dict3(a: (Obj, Obj), b: (Obj, Obj), c: (Obj, Obj)) -> Obj needs { Ct } {
+    let ks: [Obj; 3] = [a.0, b.0, c.0]
+    let vs: [Obj; 3] = [a.1, b.1, c.1]
+    Ct.dict(Ct.c_dict(), vs, ks, 3)
+}
+
+/// Renders `secs` seconds at 60 frames a second. Returns the frames written, or 0 when the writer failed.
+pub fn export(dev: Obj, queue: Obj, pipes: Pipes, mut scene: Scene, mut atlas: Atlas, icon: Obj, path: str, secs: f64) -> u64
+    needs { Film, Ct, Kit, Rt, Mtl, objc.BlockSys, objc.BlockRuntime, std.tasks.Tasks } {
+    let n = num(CLIP.to_f64())
+    let err: Option<Obj> = .None
+    let .Some(w) = Film.init_writer(Kit.alloc(Film.c_writer()), Film.file_url(Film.c_url(), ns(path)), ns("public.mpeg-4"), mut err) else { return 0 }
+    let i = Film.input(Film.c_input(), ns("vide"), dict3(pair("AVVideoCodecKey", ns("avc1")), pair("AVVideoWidthKey", n), pair("AVVideoHeightKey", n)))
+    let a = Film.adaptor(Film.c_adaptor(), i, dict3(pair("PixelFormatType", num(1111970369.0)), pair("Width", n), pair("Height", n)))
+    Film.add_input(w, i)
+    if !Film.start(w) { return 0 }
+    Film.start_session(w, move CMTime { value: 0, scale: 60, flags: 1, epoch: 0 })
+    let td = Ct.tex_desc(Ct.c_texdesc(), 80, CLIP, CLIP, false)
+    Film.set_usage(td, 4 | 1)
+    let target = Ct.new_texture(dev, td)
+    let size = D + PAD * 2.0
+    let u: [f32; 8] = [0.0, (CLIP.to_f64() / size).to_f32(), size.to_f32(), (D * 0.5).to_f32(), 0.0, 0.92, 0.0, 1.0]
+    let frames = (secs * 60.0).to_u64()
+    let written: u64 = 0
+    for k in 0..frames {
+        let p = Rt.pool_push()
+        let t = k.to_f64() / 60.0
+        u[0] = t.to_f32()
+        scene.build(mut atlas, t, 1.0 / 60.0, 0.0, 0.0, clamp01((t - secs + 0.3) / 0.25))
+        let cb = Mtl.command_buffer(queue)
+        paint(cb, target, Clear { r: 0.016, g: 0.027, b: 0.039, a: 1.0 }, u, pipes, scene, icon, atlas.tex)
+        Mtl.commit(cb)
+        Film.wait_done(cb)
+        while !Film.ready(i) { try { std.tasks.sleep(std.time.millis(1))? } catch { std.tasks.Cancelled { .. } => break } }
+        let buf: Option<Obj> = .None
+        if Film.pool(a) is .Some(pool) { let _ = Film.new_buffer(0, pool, mut buf) }
+        if buf is .Some(b) {
+            let _ = Film.lock(b, 0)
+            Film.read_back(target, Film.base(b), Film.row_bytes(b), move Region { x: 0, y: 0, z: 0, w: CLIP, h: CLIP, d: 1 }, 0)
+            let _ = Film.unlock(b, 0)
+            if Film.append(a, b, move CMTime { value: k.to_i64(), scale: 60, flags: 1, epoch: 0 }) { written += 1 }
+            Ct.cf_release(b)
+        }
+        Rt.pool_pop(p)
+    }
+    Film.finish_input(i)
+    let block = Film.done() { }
+    Film.finish(w, block)
+    // 1 is writing, 2 is completed.
+    while Film.status(w) == 1 { try { std.tasks.sleep(std.time.millis(5))? } catch { std.tasks.Cancelled { .. } => break } }
+    let ok = Film.status(w) == 2
+    objc.block_release(move block)
+    if ok { written } else { 0 }
+}

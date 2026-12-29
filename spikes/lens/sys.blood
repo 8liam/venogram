@@ -1,0 +1,167 @@
+/// Raw system calls for the overlay: AppKit, Core Animation and Metal through `objc_msgSend`.
+/// `Obj` is a plain unowned pointer. Long lived objects are made once and kept for the process;
+/// per frame objects live in the frame's autorelease pool.
+namespace lens
+
+@derive(Copy, Eq) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct Sel { priv raw: u64 }
+@derive(Copy) @repr(C) pub struct Pt { pub x: f64, pub y: f64 }
+@derive(Copy) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+@derive(Copy) @repr(C) pub struct Clear { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
+@derive(Copy) @repr(C) pub struct ColorMatrix { pub m: [f32; 20] }
+@derive(Copy) @repr(C) pub struct MeshVertex { pub fx: f64, pub fy: f64, pub x: f64, pub y: f64, pub z: f64 }
+@derive(Copy) @repr(C) pub struct MeshFace { pub i: [u32; 4], pub w: [f32; 4] }
+@derive(Copy) @repr(C) pub struct Rusage { pub v: [i64; 18] }
+
+pub extern service Rt {
+    fn cls(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn new_class(sup: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn add_method(c: Obj, s: Sel, imp: std.ffi.CFn<fn(u64, u64, u64) -> ()>, types: std.ffi.CStr) -> u8 = "class_addMethod"
+    fn register(c: Obj) = "objc_registerClassPair"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(t: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: Obj) -> Option<Obj> = "objc_retain"
+    fn release(o: Obj) = "objc_release"
+    fn getrusage(who: i32, mut r: Rusage) -> i32 = "getrusage"
+    @c_symbol("lens_tick") fn tick_imp() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+}
+
+pub extern service Os {
+    fn screen_ok() -> bool = "CGPreflightScreenCaptureAccess"
+    fn ax_ok() -> bool = "AXIsProcessTrusted"
+    fn listen_ok() -> bool = "CGPreflightListenEventAccess"
+    fn flags(state: i32) -> u64 = "CGEventSourceFlagsState"
+    fn now() -> f64 = "CACurrentMediaTime"
+    fn device() -> Option<Obj> = "MTLCreateSystemDefaultDevice"
+}
+
+pub extern service Kit {
+    @objc_class("NSApplication") fn c_app() -> Obj
+    @objc_class("NSPanel") fn c_panel() -> Obj
+    @objc_class("NSColor") fn c_color() -> Obj
+    @objc_class("NSString") fn c_string() -> Obj
+    @objc_class("NSEvent") fn c_event() -> Obj
+    @objc_class("NSDate") fn c_date() -> Obj
+    @objc_class("NSRunLoop") fn c_runloop() -> Obj
+    @objc_class("NSObject") fn c_object() -> Obj
+    @objc_class("NSScreen") fn c_screen() -> Obj
+    @objc_class("NSValue") fn c_value() -> Obj
+    @objc_class("NSNumber") fn c_number() -> Obj
+    @objc_class("NSArray") fn c_array() -> Obj
+    @objc_class("NSBundle") fn c_bundle() -> Obj
+    @objc_class("CALayer") fn c_layer() -> Obj
+    @objc_class("CAMetalLayer") fn c_metal_layer() -> Obj
+    @objc_class("CATransaction") fn c_tx() -> Obj
+    @objc("sharedApplication") fn shared_app(c: Obj) -> Obj
+    @objc("setActivationPolicy:") fn set_policy(a: Obj, p: i64) -> bool
+    @objc("finishLaunching") fn finish_launching(a: Obj)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, deq: bool) -> Option<Obj>
+    @objc("sendEvent:") fn send_event(a: Obj, e: Obj)
+    @objc("postEvent:atStart:") fn post_event(a: Obj, e: Obj, at_start: bool)
+    @objc("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:")
+    fn other_event(c: Obj, ty: u64, move at: Pt, flags: u64, ts: f64, win: i64, ctx: Option<Obj>, sub: i16, d1: i64, d2: i64) -> Option<Obj>
+    @objc("type") fn event_type(e: Obj) -> u64
+    @objc("data1") fn event_data1(e: Obj) -> i64
+    @objc("mouseLocation") fn mouse(c: Obj) -> Pt
+    @objc("distantPast") fn past(c: Obj) -> Obj
+    @objc("distantFuture") fn future(c: Obj) -> Obj
+    @objc("dateWithTimeIntervalSinceNow:") fn soon(c: Obj, s: f64) -> Obj
+    @objc("mainRunLoop") fn main_runloop(c: Obj) -> Obj
+    @objc("mainScreen") fn main_screen(c: Obj) -> Obj
+    @objc("frame") fn frame(o: Obj) -> Rect
+    @objc("backingScaleFactor") fn backing_scale(o: Obj) -> f64
+    @objc("maximumFramesPerSecond") fn max_fps(o: Obj) -> i64
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("init") fn init(o: Obj) -> Obj
+    @objc("new") fn new(c: Obj) -> Obj
+    @objc("layer") fn layer(o: Obj) -> Obj
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(w: Obj, move r: Rect, style: u64, backing: u64, defer_: bool) -> Obj
+    @objc("setOpaque:") fn set_opaque(o: Obj, b: bool)
+    @objc("clearColor") fn clear_color(c: Obj) -> Obj
+    @objc("setBackgroundColor:") fn set_bg(o: Obj, c: Obj)
+    @objc("setHasShadow:") fn set_shadow(o: Obj, b: bool)
+    @objc("setLevel:") fn set_level(o: Obj, l: i64)
+    @objc("setIgnoresMouseEvents:") fn set_ignores_mouse(o: Obj, b: bool)
+    @objc("setCollectionBehavior:") fn set_behavior(o: Obj, b: u64)
+    @objc("setHidesOnDeactivate:") fn set_hides(o: Obj, b: bool)
+    @objc("setReleasedWhenClosed:") fn set_release_on_close(o: Obj, b: bool)
+    @objc("orderFrontRegardless") fn order_front(o: Obj)
+    @objc("contentView") fn content_view(o: Obj) -> Obj
+    @objc("setWantsLayer:") fn set_wants_layer(o: Obj, b: bool)
+    @objc("addSublayer:") fn add_sublayer(o: Obj, l: Obj)
+    @objc("setFrame:") fn set_frame(o: Obj, move r: Rect)
+    @objc("setPosition:") fn set_position(o: Obj, move p: Pt)
+    @objc("setContentsScale:") fn set_contents_scale(o: Obj, s: f64)
+    @objc("displayLinkWithTarget:selector:") fn display_link(view: Obj, target: Obj, s: Sel) -> Obj
+    @objc("addToRunLoop:forMode:") fn add_to_runloop(l: Obj, rl: Obj, mode: Obj)
+    @objc("timestamp") fn timestamp(l: Obj) -> f64
+    @objc("targetTimestamp") fn target_timestamp(l: Obj) -> f64
+    @objc("begin") fn tx_begin(c: Obj)
+    @objc("commit") fn commit(c: Obj)
+    @objc("setDisableActions:") fn tx_no_actions(c: Obj, b: bool)
+    @objc("setValue:forKey:") fn set_value(o: Obj, v: Obj, key: Obj)
+    @objc("filterWithType:") fn filter(c: Obj, name: Obj) -> Obj
+    @objc("numberWithDouble:") fn num(c: Obj, v: f64) -> Obj
+    @objc("numberWithBool:") fn boolean(c: Obj, v: bool) -> Obj
+    @objc("arrayWithObjects:count:") fn array(c: Obj, @ptr items: [Obj], n: u64) -> Obj
+    @objc("valueWithBytes:objCType:") fn matrix_value(c: Obj, m: ColorMatrix, ty: std.ffi.CStr) -> Obj
+    @objc("meshTransformWithVertexCount:vertices:faceCount:faces:depthNormalization:")
+    fn mesh(c: Obj, nv: u64, @ptr v: [MeshVertex], nf: u64, @ptr f: [MeshFace], depth: Obj) -> Obj
+    @objc("setFilters:") fn set_filters(o: Obj, a: Obj)
+    @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
+    @objc("mainBundle") fn main_bundle(c: Obj) -> Obj
+    @objc("bundleIdentifier") fn bundle_id(o: Obj) -> Option<Obj>
+}
+
+pub extern service Mtl {
+    @objc_class("MTLRenderPipelineDescriptor") fn c_pipe() -> Obj
+    @objc_class("MTLRenderPassDescriptor") fn c_pass() -> Obj
+    @objc("setDevice:") fn set_device(l: Obj, d: Obj)
+    @objc("setPixelFormat:") fn set_format(l: Obj, f: u64)
+    @objc("setOpaque:") fn set_opaque(l: Obj, b: bool)
+    @objc("setDrawableSize:") fn set_drawable_size(l: Obj, move s: Pt)
+    @objc("setPresentsWithTransaction:") fn set_with_tx(l: Obj, b: bool)
+    @objc("setMaximumDrawableCount:") fn set_max_drawables(l: Obj, n: u64)
+    @objc("nextDrawable") fn next_drawable(l: Obj) -> Option<Obj>
+    @objc("texture") fn texture(d: Obj) -> Obj
+    @objc("present") fn present(d: Obj)
+    @objc("presentedTime") fn presented_time(d: Obj) -> f64
+    @objc("newCommandQueue") fn queue(d: Obj) -> Obj
+    @objc("newLibraryWithSource:options:error:") fn library(d: Obj, src: Obj, opts: Option<Obj>, mut err: Option<Obj>) -> Option<Obj>
+    @objc("newFunctionWithName:") fn function(l: Obj, n: Obj) -> Obj
+    @objc("setVertexFunction:") fn set_vs(p: Obj, f: Obj)
+    @objc("setFragmentFunction:") fn set_fs(p: Obj, f: Obj)
+    @objc("colorAttachments") fn attachments(p: Obj) -> Obj
+    @objc("objectAtIndexedSubscript:") fn at(a: Obj, i: u64) -> Obj
+    @objc("newRenderPipelineStateWithDescriptor:error:") fn pipeline(d: Obj, desc: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("renderPassDescriptor") fn pass(c: Obj) -> Obj
+    @objc("setTexture:") fn set_texture(a: Obj, t: Obj)
+    @objc("setLoadAction:") fn set_load(a: Obj, v: u64)
+    @objc("setStoreAction:") fn set_store(a: Obj, v: u64)
+    @objc("setClearColor:") fn set_clear(a: Obj, move c: Clear)
+    @objc("commandBuffer") fn command_buffer(q: Obj) -> Obj
+    @objc("renderCommandEncoderWithDescriptor:") fn encoder(b: Obj, p: Obj) -> Obj
+    @objc("setRenderPipelineState:") fn set_pipeline(e: Obj, p: Obj)
+    @objc("setFragmentBytes:length:atIndex:") fn set_bytes(e: Obj, @ptr v: [f32], len: u64, at: u64)
+    @objc("drawPrimitives:vertexStart:vertexCount:") fn draw(e: Obj, prim: u64, start: u64, n: u64)
+    @objc("setVertexBytes:length:atIndex:") fn set_vbytes(e: Obj, @ptr v: [f32], len: u64, at: u64)
+    @objc("setVertexBytes:length:atIndex:") fn set_insts(e: Obj, @ptr v: [Inst], len: u64, at: u64)
+    @objc("drawPrimitives:vertexStart:vertexCount:instanceCount:") fn draw_many(e: Obj, prim: u64, start: u64, n: u64, count: u64)
+    @objc("setBlendingEnabled:") fn blend(a: Obj, on: bool)
+    @objc("setSourceRGBBlendFactor:") fn src_rgb(a: Obj, f: u64)
+    @objc("setSourceAlphaBlendFactor:") fn src_a(a: Obj, f: u64)
+    @objc("setDestinationRGBBlendFactor:") fn dst_rgb(a: Obj, f: u64)
+    @objc("setDestinationAlphaBlendFactor:") fn dst_a(a: Obj, f: u64)
+    @objc("endEncoding") fn end_encoding(e: Obj)
+    @objc("commit") fn commit(b: Obj)
+    @objc("waitUntilScheduled") fn wait_scheduled(b: Obj)
+    @objc("GPUStartTime") fn gpu_start(b: Obj) -> f64
+    @objc("GPUEndTime") fn gpu_end(b: Obj) -> f64
+    @objc("localizedDescription") fn describe(e: Obj) -> Obj
+}
+
+/// Display link callback.
+@c_fn("lens_tick")
+pub fn tick(_this: u64, _cmd: u64, _link: u64) { provide { Kit, Os } { wake(1) } }

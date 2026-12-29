@@ -1,11 +1,9 @@
 # Progress
 
-- Phase: 1, research
-- Last finished: private repo created early (https://github.com/8liam/venogram), visibility confirmed through `gh`
-- Data scout finished. Its 7 checks against `lsof` and `ps` were rerun by the orchestrator, along with an independent test that `URLSession` traffic is absent from `lsof` and present in `nettop`
-- Running: researcher
-- Next: when it finishes, read the research deliverables and apply the gate, check them for personal data, then commit them. That completes phase 2
-- Open problems: none
+- Phase: 3, build
+- Last finished: research gate. The orchestrator read every document and reran the main spikes: 530 of 530 frames on time with the sampler and `nettop` running, all three permissions false, one opening from a hold, none from a tap or typing
+- Next: task 1 in [HANDOVER.md](HANDOVER.md)
+- Open problems: the hold key has only been tested with posted events, never a physical press
 
 ## Added by the human after launch
 

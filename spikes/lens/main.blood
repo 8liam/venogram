@@ -1,0 +1,394 @@
+/// The glass, on screen, with synthetic contents. Measures frame pacing, cost and lookups.
+/// Arguments: MODE SECONDS LOGFILE GLASS(private|none) [mark] [X Y]
+///   clip writes LOGFILE.mp4 without opening a window.
+///   load=PID runs the data spike's sampler for that process on another thread every 250 ms, and only counts what it sends.
+///   nettop also streams nettop through a pseudo-terminal on a third thread for SECONDS.
+///   catch makes the glass take clicks while it is open, which is how a click can freeze it.
+///   nocursor hides the real pointer while the glass is open. x2 renders at twice the resolution, to cost a Retina display.
+///   orbit moves on a path, follow tracks the pointer, still stays at X Y, hold waits for right Option, idle never opens.
+namespace lens
+
+/// Room around the glass for its shadow.
+pub const PAD: f64 = 24.0
+/// How far the anatomy may lag behind the glass, and how fast it catches up.
+const LEASH: f64 = 58.0
+const DRIFT: f64 = 4.6
+const HOLD_DELAY: f64 = 0.12
+const CLOSE_TIME: f64 = 0.17
+
+fn cpu_seconds() -> f64 needs { Rt } {
+    let r = Rusage { v: [0; 18] }
+    let _ = Rt.getrusage(0, mut r)
+    // tv_usec is 32 bits with 32 bits of padding.
+    r.v[0].to_f64() + r.v[2].to_f64() + ((r.v[1] & 0xFFFFFFFF) + (r.v[3] & 0xFFFFFFFF)).to_f64() / 1000000.0
+}
+
+fn sort_f(mut v: Vec<f64>) { v.sort_by { (a: f64, b: f64) -> std.Ordering => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } } }
+fn at_pct(v: Vec<f64>, pct: u64) -> f64 { if v.is_empty() { 0.0 } else { v[(v.len() - 1) * pct / 100] * 1000.0 } }
+
+/// Opening size of the glass: a spring that passes 1 slightly and settles in about 0.35 s.
+fn spring(t: f64) -> f64 {
+    let w = 17.0
+    let z = 0.74
+    let d = w * std.f64.sqrt(1.0 - z * z)
+    1.0 - std.f64.exp(-z * w * t) * (std.f64.cos(d * t) + z * w / d * std.f64.sin(d * t))
+}
+
+pub struct Pipes { pub glass: Obj, pub vein: Obj, pub dot: Obj, pub icon: Obj, pub text: Obj }
+
+/// Samples on a pool thread. A full queue drops the sample: the glass only ever wants the newest.
+fn sampler(root: i32, token: std.tasks.CancelToken, out: std.sync.Sink<vndata.Snapshot>, cost: std.sync.Sink<f64>) needs { vndata.ProcSys, std.sys.Clock, std.tasks.Tasks } {
+    if root == 0 { return }
+    let scratch = vndata.Scratch.new()
+    while !token.is_cancelled() {
+        let t0 = std.sys.Clock.now()
+        let snap = vndata.snapshot(mut scratch, root)
+        let _ = cost.try_send((std.sys.Clock.now() - t0).to_f64() / 1000000000.0)
+        let _ = out.try_send(move snap)
+        try { std.tasks.sleep(std.time.millis(250))? } catch { std.tasks.Cancelled { .. } => return }
+    }
+}
+
+fn pipe(dev: Obj, lib: Obj, name: str) -> Option<Obj> needs { Kit, Mtl, std.sys.Stdio } {
+    let pd = Kit.new(Mtl.c_pipe())
+    Mtl.set_vs(pd, Mtl.function(lib, ns("vs_$name")))
+    Mtl.set_fs(pd, Mtl.function(lib, ns("fs_$name")))
+    let a = Mtl.at(Mtl.attachments(pd), 0)
+    Mtl.set_format(a, 80)
+    Mtl.blend(a, true)
+    Mtl.src_rgb(a, 1)
+    Mtl.src_a(a, 1)
+    Mtl.dst_rgb(a, 5)
+    Mtl.dst_a(a, 5)
+    let err: Option<Obj> = .None
+    let p = Mtl.pipeline(dev, pd, mut err)
+    if err is .Some(e) { std.sys.Stdio.eprintln(Kit.utf8(Mtl.describe(e)).to_str() ?? "?") }
+    p
+}
+
+/// `setVertexBytes` takes 4 KB at most, which is 64 instances.
+fn draw(en: Obj, p: Obj, v: Vec<Inst>, corners: u64) needs { Mtl } {
+    if v.is_empty() { return }
+    Mtl.set_pipeline(en, p)
+    let at: u64 = 0
+    while at < v.len() {
+        let n = std.num.min(64, v.len() - at)
+        Mtl.set_insts(en, v[at..at + n], n * 64, 1)
+        Mtl.draw_many(en, 4, 0, corners, n)
+        at += n
+    }
+}
+
+/// Encodes one frame of the glass and its contents into `target`.
+pub fn paint(cb: Obj, target: Obj, clear: Clear, u: [f32; 8], p: Pipes, scene: Scene, icon: Obj, glyphs: Obj) needs { Mtl, Ct } {
+    let rp = Mtl.pass(Mtl.c_pass())
+    let a0 = Mtl.at(Mtl.attachments(rp), 0)
+    Mtl.set_texture(a0, target)
+    Mtl.set_load(a0, 2)
+    Mtl.set_store(a0, 1)
+    Mtl.set_clear(a0, move Clear { r: clear.r, g: clear.g, b: clear.b, a: clear.a })
+    let en = Mtl.encoder(cb, rp)
+    Mtl.set_vbytes(en, u, 32, 0)
+    Mtl.set_bytes(en, u, 32, 0)
+    Mtl.set_pipeline(en, p.glass)
+    Mtl.draw(en, 3, 0, 3)
+    draw(en, p.vein, scene.veins, 82)
+    draw(en, p.dot, scene.dots, 4)
+    Ct.set_texture(en, icon, 0)
+    draw(en, p.icon, scene.icon, 4)
+    Ct.set_texture(en, glyphs, 0)
+    draw(en, p.text, scene.words, 4)
+    Mtl.end_encoding(en)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Kit, Rt, Os, Mtl, Ct, Desk, objc.BlockSys, objc.DarwinBlockRuntime, std.tasks.PoolTasks, Cur, Film } {
+        let args = std.os.args()
+        let mode = if args.len() > 0 { args[0].clone() } else { "orbit" }
+        let secs = if args.len() > 1 { std.num.parse_f64(args[1]) ?? 8.0 } else { 8.0 }
+        let log = if args.len() > 2 { args[2].clone() } else { "/dev/null" }
+        let glass = args.len() < 4 || args[3] == "private"
+        let mark = args.contains("mark")
+        let n_args = args.len()
+        let fixed = if n_args > 5 { Pt { x: std.num.parse_f64(args[n_args - 2]) ?? 960.0, y: std.num.parse_f64(args[n_args - 1]) ?? 540.0 } } else { Pt { x: 960.0, y: 540.0 } }
+        let out: std.bytes.Bytes = std.bytes.Bytes.new()
+        let pool = Rt.pool_push()
+        let bid = match Kit.bundle_id(Kit.main_bundle(Kit.c_bundle())) { .Some(s) => Kit.utf8(s).to_str() ?? "?", .None => "none" }
+        out.push_str("bundle=$bid screen=${Os.screen_ok()} ax=${Os.ax_ok()} listen=${Os.listen_ok()} mode=$mode glass=$glass\n")
+
+        let app = Kit.shared_app(Kit.c_app())
+        let _ = Kit.set_policy(app, 1)
+        Kit.finish_launching(app)
+        let screen = Kit.main_screen(Kit.c_screen())
+        let sf = Kit.frame(screen)
+        let scale = if args.contains("x2") { 2.0 } else { Kit.backing_scale(screen) }
+        out.push_str("screen=${sf.w}x${sf.h} scale=$scale maxfps=${Kit.max_fps(screen)}\n")
+
+        // One transparent, click through panel that covers the display. Only the lens layer moves.
+        let win = Kit.init_window(Kit.alloc(Kit.c_panel()), move Rect { x: sf.x, y: sf.y, w: sf.w, h: sf.h }, 128, 2, false)
+        Kit.set_opaque(win, false)
+        Kit.set_bg(win, Kit.clear_color(Kit.c_color()))
+        Kit.set_shadow(win, false)
+        Kit.set_level(win, 1000)
+        Kit.set_ignores_mouse(win, !args.contains("catch"))
+        Kit.set_hides(win, false)
+        Kit.set_release_on_close(win, false)
+        // canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary
+        Kit.set_behavior(win, 1 | 16 | 64 | 256)
+        let root = Kit.content_view(win)
+        Kit.set_wants_layer(root, true)
+        let size = D + PAD * 2.0
+        let lens = Kit.layer(Kit.c_layer())
+        Kit.set_frame(lens, move Rect { x: 0.0, y: 0.0, w: size, h: size })
+        if glass {
+            if backdrop(scale) is .Some(b) {
+                Kit.set_frame(b, move Rect { x: PAD, y: PAD, w: D, h: D })
+                Kit.add_sublayer(lens, b)
+            } else { out.push_str("backdrop classes missing\n") }
+        }
+
+        let .Some(dev) = Os.device() else { return 3 }
+        let ml = Kit.layer(Kit.c_metal_layer())
+        Mtl.set_device(ml, dev)
+        Mtl.set_format(ml, 80)
+        Mtl.set_opaque(ml, false)
+        Kit.set_frame(ml, move Rect { x: 0.0, y: 0.0, w: size, h: size })
+        Kit.set_contents_scale(ml, scale)
+        Mtl.set_drawable_size(ml, move Pt { x: size * scale, y: size * scale })
+        Mtl.set_with_tx(ml, true)
+        Kit.add_sublayer(lens, ml)
+        Kit.add_sublayer(Kit.layer(root), lens)
+
+        let t_compile = Os.now()
+        let err: Option<Obj> = .None
+        let .Some(lib) = Mtl.library(dev, ns(SHADER), .None, mut err) else {
+            if err is .Some(e) { std.sys.Stdio.eprintln(Kit.utf8(Mtl.describe(e)).to_str() ?? "?") }
+            return 4
+        }
+        let .Some(p_glass) = pipe(dev, lib, "lens") else { return 5 }
+        let .Some(p_vein) = pipe(dev, lib, "vein") else { return 5 }
+        let .Some(p_dot) = pipe(dev, lib, "dot") else { return 5 }
+        let .Some(p_icon) = pipe(dev, lib, "icon") else { return 5 }
+        let .Some(p_text) = pipe(dev, lib, "text") else { return 5 }
+        let pipes = Pipes { glass: p_glass, vein: p_vein, dot: p_dot, icon: p_icon, text: p_text }
+        out.push_str("shader compile ms=${(Os.now() - t_compile) * 1000.0}\n")
+        let queue = Mtl.queue(dev)
+        let atlas = Atlas.new(dev, scale)
+        let icon = icon_texture(dev, "/System/Applications/TextEdit.app", (64.0 * scale).to_u64())
+        let scene = Scene.sample()
+        // Draw every string once now, so the first opening does not pay for it.
+        scene.build(mut atlas, 60.0, 0.0, 0.0, 0.0, 0.0)
+
+        if mode == "clip" {
+            // The export runs in the clean bundle, so its log also shows that no permission was held.
+            let t0 = Os.now()
+            let at2 = Atlas.new(dev, CLIP.to_f64() / size)
+            let n = export(dev, queue, pipes, mut scene, mut at2, icon, "$log.mp4", secs)
+            out.push_str("clip frames=$n seconds=$secs export_took=${Os.now() - t0}\n")
+            try { std.sys.Fs.write(log, std.bytes.Bytes.into_vec(move out))? } catch { std.sys.IoError { .. } => return 7 }
+            return 0
+        }
+
+        // Display link target, built at run time.
+        let .Some(tc) = Rt.new_class(Kit.c_object(), c"VenogramTick", 0) else { return 6 }
+        let _ = Rt.add_method(tc, Rt.sel(c"tick:"), Rt.tick_imp(), c"v@:@")
+        Rt.register(tc)
+        let ticker = Kit.new(tc)
+        // Core Foundation matches the common modes constant by pointer, so a string with the same text
+        // never fires. Default mode is matched by value.
+        let run_mode = ns("kCFRunLoopDefaultMode")
+        let _ = Rt.retain(run_mode)
+        let link = Kit.display_link(root, ticker, Rt.sel(c"tick:"))
+        Kit.add_to_runloop(link, Kit.main_runloop(Kit.c_runloop()), run_mode)
+        Desk.pause(link, true)
+        out.push_str("modifier monitor=${watch_modifiers()}\n")
+        let past = Kit.past(Kit.c_date())
+        let _ = Rt.retain(past)
+        let future = Kit.future(Kit.c_date())
+        let _ = Rt.retain(future)
+        let own = Desk.number(win)
+        // Hold and idle runs block for good, so a timer in another process ends them. The rest end themselves.
+        let auto_open = mode != "hold" && mode != "idle"
+
+        let hide = args.contains("nocursor")
+        if hide { out.push_str("cursor may hide in background=${allow_background_cursor()}\n") }
+
+        let start = Os.now()
+        let cpu0 = cpu_seconds()
+        let work: Vec<f64> = Vec.with_capacity<f64>(4096)
+        let ticks: Vec<f64> = Vec.with_capacity<f64>(4096)
+        let slack: Vec<f64> = Vec.with_capacity<f64>(4096)
+        let look: Vec<f64> = Vec.with_capacity<f64>(4096)
+        let gpu: Vec<f64> = Vec.with_capacity<f64>(4096)
+        let bufs: Vec<Obj> = Vec.with_capacity<Obj>(16)
+        let wakes: u64 = 0
+        let opens: u64 = 0
+        let clicks: u64 = 0
+        let allocs0: u64 = 0
+        let frames: u64 = 0
+        let shown = false
+        let pressed: f64 = 0.0
+        let opened: f64 = 0.0
+        let closing: f64 = 0.0
+        let last: f64 = 0.0
+        let typed: u32 = 0
+        let (ax, ay, vx, vy): (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+        let seen: Option<Under> = .None
+        let u: [f32; 8] = [0.0; 8]
+        let feed: std.sync.Channel<vndata.Snapshot> = std.sync.Channel.new<vndata.Snapshot>(2)
+        let costs: std.sync.Channel<f64> = std.sync.Channel.new<f64>(4096)
+        let got: u64 = 0
+        let load: i32 = 0
+        for a in args { if a.starts_with("load=") { load = (std.num.parse_f64(a[5..]) ?? 0.0).to_i32() } }
+        let (s1, s2) = (feed.sink(), costs.sink())
+        scope {
+        let token = std.tasks.scope_token()
+        let net: u64 = if args.contains("nettop") { secs.to_u64() } else { 0 }
+        let stream = fork { provide { pty.PtySys, std.os.Libc } { if net == 0 { true } else { try { vndata.flows(0, net)?; true } catch { std.sys.IoError { .. } => false } } } }
+        let job = fork { provide { vndata.ProcSys } { sampler(load, token, s1, s2) } }
+        while Os.now() - start < secs {
+            let p = Rt.pool_push()
+            let due = false
+            // The link fires only while its window is on screen, so waiting out the hold delay needs a date.
+            let until = if shown { future } else if pressed != 0.0 { Kit.soon(Kit.c_date(), std.num.max(0.001, HOLD_DELAY - (Os.now() - pressed))) } else if auto_open { past } else { Kit.soon(Kit.c_date(), std.num.max(0.01, secs - (Os.now() - start))) }
+            let first = Kit.next_event(app, std.u64.MAX, until, run_mode, true)
+            loop (e: Option<Obj> = first) {
+                let .Some(ev) = e else { break }
+                wakes += 1
+                if Kit.event_type(ev) == 15 && Kit.event_data1(ev) == 1 { due = true } else if Kit.event_type(ev) != 15 {
+                    if Kit.event_type(ev) == 1 { clicks += 1 }
+                    Kit.send_event(app, ev)
+                }
+                continue(Kit.next_event(app, std.u64.MAX, past, run_mode, true))
+            }
+            let now = Os.now()
+            // Hold right Option and nothing else. Typing with Option down cancels.
+            let want = if mode == "hold" { key_held() && (shown || Desk.counter(0, 10) == typed || pressed == 0.0) } else { auto_open && now - start < secs - 0.35 }
+            if want && pressed == 0.0 {
+                pressed = now
+                typed = Desk.counter(0, 10)
+            }
+            if !want && !shown { pressed = 0.0 }
+            if want && !shown && (auto_open || now - pressed >= HOLD_DELAY) {
+                shown = true
+                opens += 1
+                opened = now
+                closing = 0.0
+                last = 0.0
+                Kit.order_front(win)
+                if hide { let _ = Cur.hide(0) }
+                Desk.pause(link, false)
+            }
+            if !want && shown && closing == 0.0 { closing = now }
+            if due && shown {
+                let t0 = Os.now()
+                while feed.try_recv() is .Ok(_) { got += 1 }
+                if frames == 200 { allocs0 = std.perf.heap_allocs() }
+                let t = t0 - start
+                let at = if mode == "follow" || mode == "hold" { Kit.mouse(Kit.c_event()) } else if mode == "still" { Pt { x: fixed.x, y: fixed.y } } else {
+                    Pt { x: sf.x + sf.w * 0.5 + std.f64.cos(t * 1.1) * sf.w * 0.27, y: sf.y + sf.h * 0.5 + std.f64.sin(t * 1.7) * sf.h * 0.20 }
+                }
+                let tick_at = Kit.timestamp(link)
+                let dt = if last == 0.0 { 0.0 } else { std.num.min(0.05, tick_at - last) }
+                if last == 0.0 { ax = at.x; ay = at.y; vx = 0.0; vy = 0.0 }
+                last = tick_at
+                // The anatomy hangs in the window and drifts after the glass on a critically damped spring.
+                vx += (DRIFT * DRIFT * (at.x - ax) - 2.0 * DRIFT * vx) * dt
+                vy += (DRIFT * DRIFT * (at.y - ay) - 2.0 * DRIFT * vy) * dt
+                ax += vx * dt
+                ay += vy * dt
+                let (dx, dy) = (ax - at.x, ay - at.y)
+                let far = std.f64.sqrt(dx * dx + dy * dy)
+                if far > LEASH { ax = at.x + dx / far * LEASH; ay = at.y + dy / far * LEASH }
+                if frames % 6 == 0 {
+                    let q0 = Os.now()
+                    seen = under(Pt { x: at.x, y: at.y }, own)
+                    look.push(Os.now() - q0)
+                }
+                let shut = if closing == 0.0 { 0.0 } else { clamp01((t0 - closing) / CLOSE_TIME) }
+                let open = std.num.max(0.001, spring(t0 - opened + 0.012) * (1.0 - shut * shut * shut))
+                scene.build(mut atlas, t0 - opened, dt, ax - at.x, ay - at.y, clamp01(shut * 1.6))
+                Kit.tx_begin(Kit.c_tx())
+                Kit.tx_no_actions(Kit.c_tx(), true)
+                Kit.set_position(lens, move Pt { x: at.x - sf.x, y: at.y - sf.y })
+                Desk.transform(lens, move Affine { a: open, b: 0.0, c: 0.0, d: open, tx: 0.0, ty: 0.0 })
+                if Mtl.next_drawable(ml) is .Some(d) {
+                    u[0] = (t0 - opened).to_f32()
+                    u[1] = scale.to_f32()
+                    u[2] = size.to_f32()
+                    u[3] = (D * 0.5).to_f32()
+                    u[5] = if glass { 0.70 } else { 0.90 }
+                    u[6] = if mark { 1.0 } else { 0.0 }
+                    u[7] = 1.0
+                    let cb = Mtl.command_buffer(queue)
+                    paint(cb, Mtl.texture(d), Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, u, pipes, scene, icon, atlas.tex)
+                    Mtl.commit(cb)
+                    Mtl.wait_scheduled(cb)
+                    Mtl.present(d)
+                    let _ = Rt.retain(cb)
+                    bufs.push(cb)
+                }
+                Kit.commit(Kit.c_tx())
+                ticks.push(tick_at)
+                slack.push(Kit.target_timestamp(link) - Os.now())
+                work.push(Os.now() - t0)
+                frames += 1
+                if bufs.len() > 8 {
+                    let cb = bufs.remove(0) ?? lens
+                    gpu.push(Mtl.gpu_end(cb) - Mtl.gpu_start(cb))
+                    Rt.release(cb)
+                }
+                if shut >= 1.0 {
+                    shown = false
+                    pressed = 0.0
+                    Desk.order_out(win, .None)
+                    if hide { let _ = Cur.show(0) }
+                    Desk.pause(link, true)
+                    if auto_open { Rt.pool_pop(p); break }
+                }
+            }
+            Rt.pool_pop(p)
+        }
+        token.cancel()
+        std.tasks.Task.join_ok(move job)
+        let streamed = std.tasks.Task.join_ok(move stream)
+        if net > 0 { out.push_str("nettop stream finished cleanly=$streamed\n") }
+        std.sync.Sink.release(move s1)
+        std.sync.Sink.release(move s2)
+        }
+        let spent: Vec<f64> = []
+        while costs.try_recv() is .Ok(c) { spent.push(c) }
+        sort_f(mut spent)
+        std.sync.Channel.release(move costs)
+        let _ = std.sync.Channel.into_vec(move feed)
+        let cpu = cpu_seconds() - cpu0
+        let took = Os.now() - start
+        let allocs = std.perf.heap_allocs() - allocs0
+        let period = 1.0 / Kit.max_fps(screen).to_f64()
+        let gaps: Vec<f64> = []
+        let missed: u64 = 0
+        let late: u64 = 0
+        for i in 1..ticks.len() {
+            let g = ticks[i] - ticks[i - 1]
+            // Gaps longer than a quarter second are the glass being closed.
+            if g > 0.25 { continue }
+            gaps.push(g)
+            if g > period * 1.5 { missed += 1 }
+            if slack[i] < 0.0 { late += 1 }
+        }
+        sort_f(mut gaps)
+        sort_f(mut work)
+        sort_f(mut slack)
+        sort_f(mut look)
+        sort_f(mut gpu)
+        out.push_str("frames=$frames intervals=${gaps.len()} missed=$missed committed_late=$late gap_ms p50=${at_pct(gaps, 50)} max=${at_pct(gaps, 100)}\n")
+        out.push_str("cpu_frame_ms p50=${at_pct(work, 50)} p99=${at_pct(work, 99)} max=${at_pct(work, 100)} gpu_ms p50=${at_pct(gpu, 50)} p99=${at_pct(gpu, 99)} slack_ms min=${at_pct(slack, 0)} p50=${at_pct(slack, 50)}\n")
+        out.push_str("window_lookup_ms p50=${at_pct(look, 50)} p99=${at_pct(look, 99)} text_drawn=${atlas.misses} instances=${scene.veins.len() + scene.dots.len() + scene.words.len()}\n")
+        if seen is .Some(w) { out.push_str("last window under glass: number=${w.window} pid=${w.pid} layer=${w.layer} ${w.frame.w}x${w.frame.h}\n") }
+        if load != 0 { out.push_str("sampler: sent=${spent.len()} received=$got sample_ms p50=${at_pct(spent, 50)} max=${at_pct(spent, 100)}\n") }
+        out.push_str("opens=$opens clicks_caught=$clicks wakes=$wakes process_cpu=${cpu / took * 100.0}% of one core (${cpu * 1000.0} ms over $took s) blood_heap_allocs_after_warmup=$allocs\n")
+        Rt.pool_pop(pool)
+        try { std.sys.Fs.write(log, std.bytes.Bytes.into_vec(move out))? } catch { std.sys.IoError { .. } => return 7 }
+        0
+    }
+}

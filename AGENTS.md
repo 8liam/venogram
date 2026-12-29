@@ -14,6 +14,7 @@ Would a stranger watching a silent 15-second clip understand it at once and want
 - When stuck, try three different approaches. Then cut the scope that hurts the demo least and record it.
 - Build only when you need the result, one build at a time.
 - If Blood has a bug, make a minimal reproduction, work around it and record it. Do not file issues or open pull requests on other people's repos.
+- The README agent owns `README.md` and `docs/brand/`. Everyone else leaves those alone and puts facts for it in `docs/FACTS.md`.
 - No time estimates. Order work by dependency.
 
 ## Honesty in the product

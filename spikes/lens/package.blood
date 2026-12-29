@@ -1,0 +1,34 @@
+/// Spike: the whole overlay in pure Blood. No Objective-C file, no pkg/ui.
+Package {
+    name: "lens"
+    entry: "lens.main"
+    deps: [Dep { name: "pty", source: .Blood, allow_ffi: true }, Dep { name: "objc", source: .Blood, allow_ffi: true }, Dep { name: "vndata", source: .Path { path: "../data" }, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "CTLineCreateWithAttributedString", "CTLineGetTypographicBounds", "CTLineDraw", "CFRelease", "CGBitmapContextCreate", "CGBitmapContextGetData", "CGContextRelease", "CGContextScaleCTM", "CGContextSetTextPosition", "CGContextSetGrayFillColor", "CGContextSetShouldSmoothFonts", "NSFont", "NSDictionary", "NSAttributedString", "MTLTextureDescriptor", "monospacedDigitSystemFontOfSize:weight:", "dictionaryWithObjects:forKeys:count:", "initWithString:attributes:", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "newTextureWithDescriptor:", "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "setFragmentTexture:atIndex:", "NSWindow", "NSWorkspace", "windowNumberAtPoint:belowWindowWithWindowNumber:", "windowNumber", "count", "objectAtIndex:", "objectForKey:", "longLongValue", "addGlobalMonitorForEventsMatchingMask:handler:", "_Block_copy", "setPaused:", "orderOut:", "setAffineTransform:", "sharedWorkspace", "iconForFile:", "CGImageForProposedRect:context:hints:", "CGWindowListCopyWindowInfo", "CGRectMakeWithDictionaryRepresentation", "CGColorSpaceCreateDeviceRGB", "CGContextDrawImage", "CGEventSourceCounterForEventType", "setVertexBytes:length:atIndex:", "drawPrimitives:vertexStart:vertexCount:instanceCount:", "setBlendingEnabled:", "setSourceRGBBlendFactor:", "setSourceAlphaBlendFactor:", "setDestinationRGBBlendFactor:", "setDestinationAlphaBlendFactor:",
+            "AVAssetWriter", "AVAssetWriterInput", "AVAssetWriterInputPixelBufferAdaptor", "CVPixelBufferGetBaseAddress", "CVPixelBufferGetBytesPerRow", "CVPixelBufferLockBaseAddress", "CVPixelBufferPoolCreatePixelBuffer", "CVPixelBufferUnlockBaseAddress", "NSURL", "addInput:", "appendPixelBuffer:withPresentationTime:", "assetWriterInputPixelBufferAdaptorWithAssetWriterInput:sourcePixelBufferAttributes:", "assetWriterInputWithMediaType:outputSettings:", "fileURLWithPath:", "finishWritingWithCompletionHandler:", "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "initWithURL:fileType:error:", "isReadyForMoreMediaData", "markAsFinished", "pixelBufferPool", "setUsage:", "startSessionAtSourceTime:", "startWriting", "status", "waitUntilCompleted", "lens_tick", "CGDisplayHideCursor", "CGDisplayShowCursor", "CGCursorIsVisible", "_CGSDefaultConnection", "CGSSetConnectionProperty", "dateWithTimeIntervalSinceNow:", "objc_getClass", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod", "sel_registerName",
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release",
+            "MTLCreateSystemDefaultDevice", "CGPreflightScreenCaptureAccess", "AXIsProcessTrusted", "CGPreflightListenEventAccess",
+            "CGEventSourceFlagsState", "CACurrentMediaTime", "getrusage",
+            "NSApplication", "NSPanel", "NSColor", "NSString", "NSEvent", "NSDate", "NSRunLoop", "NSObject", "NSScreen", "NSValue", "NSNumber", "NSArray", "NSBundle",
+            "CALayer", "CAMetalLayer", "CATransaction", "MTLRenderPipelineDescriptor", "MTLRenderPassDescriptor",
+            "sharedApplication", "setActivationPolicy:", "finishLaunching", "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "postEvent:atStart:",
+            "otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:", "type", "data1", "mouseLocation",
+            "distantPast", "distantFuture", "dateWithTimeIntervalSinceNow:", "mainRunLoop", "mainScreen", "frame", "backingScaleFactor", "maximumFramesPerSecond",
+            "alloc", "init", "new", "initWithContentRect:styleMask:backing:defer:", "setOpaque:", "setBackgroundColor:", "clearColor", "setHasShadow:", "setLevel:",
+            "setIgnoresMouseEvents:", "setCollectionBehavior:", "setHidesOnDeactivate:", "setReleasedWhenClosed:", "orderFrontRegardless", "orderOut:", "contentView",
+            "setWantsLayer:", "layer", "addSublayer:", "setFrame:", "setBounds:", "setPosition:", "setCornerRadius:", "setMasksToBounds:", "setContentsScale:",
+            "displayLinkWithTarget:selector:", "addToRunLoop:forMode:", "setPaused:", "timestamp", "targetTimestamp",
+            "begin", "commit", "setDisableActions:", "setValue:forKey:", "filterWithType:", "numberWithDouble:", "numberWithBool:", "arrayWithObjects:count:", "valueWithBytes:objCType:",
+            "meshTransformWithVertexCount:vertices:faceCount:faces:depthNormalization:", "setFilters:",
+            "stringWithUTF8String:", "UTF8String", "mainBundle", "bundleIdentifier",
+            "setDevice:", "setPixelFormat:", "setFramebufferOnly:", "setDrawableSize:", "setPresentsWithTransaction:", "setMaximumDrawableCount:", "nextDrawable", "texture", "present", "presentedTime",
+            "newCommandQueue", "newLibraryWithSource:options:error:", "newFunctionWithName:", "setVertexFunction:", "setFragmentFunction:", "colorAttachments", "objectAtIndexedSubscript:",
+            "setBlendingEnabled:", "setSourceRGBBlendFactor:", "setDestinationRGBBlendFactor:", "setSourceAlphaBlendFactor:", "setDestinationAlphaBlendFactor:",
+            "newRenderPipelineStateWithDescriptor:error:", "renderPassDescriptor", "setTexture:", "setLoadAction:", "setStoreAction:", "setClearColor:",
+            "commandBuffer", "renderCommandEncoderWithDescriptor:", "setRenderPipelineState:", "setFragmentBytes:length:atIndex:", "drawPrimitives:vertexStart:vertexCount:", "endEncoding",
+            "waitUntilScheduled", "GPUStartTime", "GPUEndTime", "localizedDescription",
+        ]
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "Metal", "CoreGraphics", "ApplicationServices", "Foundation", "AVFoundation", "CoreMedia", "CoreVideo"] }
+    }
+}

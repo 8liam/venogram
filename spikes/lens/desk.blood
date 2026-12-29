@@ -1,0 +1,93 @@
+/// What the overlay asks of the desktop: which window is under the pointer, and is the key held.
+namespace lens
+
+/// Bits of `CGEventFlags` that name one physical modifier key.
+pub const RIGHT_OPTION: u64 = 0x40
+@derive(Copy) @repr(C) pub struct Affine { pub a: f64, pub b: f64, pub c: f64, pub d: f64, pub tx: f64, pub ty: f64 }
+@derive(Copy) pub struct Under { pub window: i64, pub pid: i32, pub layer: i64, pub frame: Rect }
+
+pub extern service Desk {
+    @objc_class("NSWindow") fn c_window() -> Obj
+    @objc_class("NSWorkspace") fn c_workspace() -> Obj
+    @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") fn window_at(c: Obj, move p: Pt, below: i64) -> i64
+    @objc("windowNumber") fn number(w: Obj) -> i64
+    @objc("count") fn count(a: Obj) -> u64
+    @objc("objectAtIndex:") fn item(a: Obj, i: u64) -> Obj
+    @objc("objectForKey:") fn field(d: Obj, k: Obj) -> Option<Obj>
+    @objc("longLongValue") fn whole(n: Obj) -> i64
+    @objc("addGlobalMonitorForEventsMatchingMask:handler:") fn monitor(c: Obj, mask: u64, b: objc.ObjcBlock<fn(u64) -> ()>) -> Option<Obj>
+    @objc_block("repeatable") fn handler(f: (u64) -> ()) -> objc.ObjcBlock<fn(u64) -> ()>
+    @objc("setPaused:") fn pause(link: Obj, on: bool)
+    @objc("orderOut:") fn order_out(w: Obj, sender: Option<Obj>)
+    @objc("setAffineTransform:") fn transform(l: Obj, move t: Affine)
+    @objc("sharedWorkspace") fn workspace(c: Obj) -> Obj
+    @objc("iconForFile:") fn icon(w: Obj, path: Obj) -> Obj
+    @objc("CGImageForProposedRect:context:hints:") fn cg_image(i: Obj, mut r: Rect, ctx: Option<Obj>, hints: Option<Obj>) -> Option<Obj>
+    fn window_info(opts: u32, wid: u32) -> Option<Obj> = "CGWindowListCopyWindowInfo"
+    fn rect_of(d: Obj, mut r: Rect) -> bool = "CGRectMakeWithDictionaryRepresentation"
+    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn draw_image(c: Ctx, move r: Rect, img: Obj) = "CGContextDrawImage"
+    fn counter(state: i32, ty: u32) -> u32 = "CGEventSourceCounterForEventType"
+}
+
+pub fn key_held() -> bool needs { Os } { Os.flags(0) & RIGHT_OPTION != 0 }
+
+fn whole(d: Obj, key: str) -> i64 needs { Desk, Kit } { match Desk.field(d, ns(key)) { .Some(n) => Desk.whole(n), .None => -1 } }
+
+/// The window below `own` at `p`, in AppKit screen points. Reads no title, so it needs no permission.
+pub fn under(p: Pt, own: i64) -> Option<Under> needs { Desk, Kit, Ct } {
+    let n = Desk.window_at(Desk.c_window(), move p, own)
+    if n <= 0 { return .None }
+    let .Some(list) = Desk.window_info(8, n.to_u32()) else { return .None }
+    defer Ct.cf_release(list)
+    if Desk.count(list) == 0 { return .None }
+    let d = Desk.item(list, 0)
+    let r = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    if Desk.field(d, ns("kCGWindowBounds")) is .Some(b) { let _ = Desk.rect_of(b, mut r) }
+    .Some(Under { window: n, pid: whole(d, "kCGWindowOwnerPID").to_i32(), layer: whole(d, "kCGWindowLayer"), frame: r })
+}
+
+/// Wakes the event loop when any modifier key changes in any app. The loop then reads the key state.
+pub fn watch_modifiers() -> bool needs { Desk, Kit, Os, objc.BlockSys, objc.BlockRuntime } {
+    let b = Desk.handler() { _event => wake(2) }
+    let ok = Desk.monitor(Kit.c_event(), 1 << 12, b) is .Some(_)
+    // AppKit keeps its own copy of the block.
+    objc.block_release(move b)
+    ok
+}
+
+/// Posts an application event so the blocking event wait returns.
+pub fn wake(what: i64) needs { Kit, Os } {
+    if Kit.other_event(Kit.c_event(), 15, move Pt { x: 0.0, y: 0.0 }, 0, Os.now(), 0, .None, 7, what, 0) is .Some(e) {
+        Kit.post_event(Kit.shared_app(Kit.c_app()), e, true)
+    }
+}
+
+/// An app's icon as a square texture, drawn at the size it is shown.
+pub fn icon_texture(dev: Obj, path: str, px: u64) -> Obj needs { Desk, Kit, Ct } {
+    let tex = Ct.new_texture(dev, Ct.tex_desc(Ct.c_texdesc(), 80, px, px, false))
+    let r = Rect { x: 0.0, y: 0.0, w: px.to_f64(), h: px.to_f64() }
+    let img = Desk.cg_image(Desk.icon(Desk.workspace(Desk.c_workspace()), ns(path)), mut r, .None, .None)
+    let space = Desk.rgb()
+    if Ct.bitmap(0, px, px, 8, px * 4, space, 8194) is .Some(c) {
+        if img is .Some(i) { Desk.draw_image(c, move Rect { x: 0.0, y: 0.0, w: px.to_f64(), h: px.to_f64() }, i) }
+        if Ct.bitmap_data(c) is .Some(p) { Ct.upload(tex, move Region { x: 0, y: 0, z: 0, w: px, h: px, d: 1 }, 0, p, px * 4) }
+        Ct.end_bitmap(c)
+    }
+    tex
+}
+
+pub extern service Cur {
+    fn hide(display: u32) -> i32 = "CGDisplayHideCursor"
+    fn show(display: u32) -> i32 = "CGDisplayShowCursor"
+    fn visible() -> bool = "CGCursorIsVisible"
+    fn connection() -> i32 = "_CGSDefaultConnection"
+    fn set_property(own: i32, target: i32, key: Obj, value: Obj) -> i32 = "CGSSetConnectionProperty"
+}
+
+/// Only the active app may hide the pointer unless its WindowServer connection says otherwise.
+/// Private call: the product must look both names up at run time and carry on when they are missing.
+pub fn allow_background_cursor() -> bool needs { Cur, Kit } {
+    let c = Cur.connection()
+    Cur.set_property(c, c, ns("SetsCursorInBackground"), Kit.boolean(Kit.c_number(), true)) == 0
+}

@@ -1,0 +1,9 @@
+/// Spike: private C functions found at run time, so that a missing one is a value and not a failed launch.
+Package {
+    name: "lookup"
+    entry: "lookup.main"
+    ffi: Ffi {
+        symbols: ["dlsym", "@indirect", "CGMainDisplayID"]
+        macos: Link { frameworks: ["CoreGraphics"] }
+    }
+}

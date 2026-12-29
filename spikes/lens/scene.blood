@@ -1,0 +1,150 @@
+/// The anatomy inside the glass. Everything here is SYNTHETIC: names, addresses, rates and timings
+/// are made up to judge the look. Coordinates are points from the heart, y up.
+namespace lens
+
+@derive(Copy) @repr(C) pub struct Inst { pub v: [f32; 16] }
+@derive(Copy) pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
+pub struct Proc { pub name: str, pub parent: u64, pub x: f64, pub y: f64, pub r: f64, pub cpu: f64, pub at: f64, pub beat: f64 }
+pub struct File { pub name: str, pub folder: str, pub owner: u64, pub y: f64, pub at: f64 }
+pub struct Server { pub name: str, pub detail: str, pub owner: u64, pub y: f64, pub strands: u64, pub sent: f64, pub got: f64, pub at: f64 }
+pub struct Scene { pub procs: Vec<Proc>, pub files: Vec<File>, pub servers: Vec<Server>, pub veins: Vec<Inst>, pub dots: Vec<Inst>, pub words: Vec<Inst>, pub icon: Vec<Inst> }
+
+const BONE: Rgb = Rgb { r: 0.50, g: 0.88, b: 1.0 }
+const PAPER: Rgb = Rgb { r: 0.66, g: 0.86, b: 0.93 }
+const VEIN: Rgb = Rgb { r: 1.0, g: 0.24, b: 0.17 }
+const WARM: Rgb = Rgb { r: 1.0, g: 0.90, b: 0.86 }
+const SOFT: Rgb = Rgb { r: 0.98, g: 0.66, b: 0.58 }
+const COOL: Rgb = Rgb { r: 0.90, g: 0.98, b: 1.0 }
+const MUTED: Rgb = Rgb { r: 0.50, g: 0.74, b: 0.83 }
+
+pub fn Scene.sample() -> Scene {
+    Scene {
+        procs: [
+            Proc { name: "Sample Editor", parent: 0, x: 0.0, y: 4.0, r: 0.0, cpu: 0.22, at: 0.04, beat: 0.0 },
+            Proc { name: "Renderer", parent: 0, x: 26.0, y: 74.0, r: 6.5, cpu: 0.62, at: 0.10, beat: 0.2 },
+            Proc { name: "Sync helper", parent: 0, x: -28.0, y: 117.0, r: 5.0, cpu: 0.10, at: 0.15, beat: 0.6 },
+            Proc { name: "Spell check", parent: 1, x: 14.0, y: 160.0, r: 3.8, cpu: 0.02, at: 0.24, beat: 0.1 },
+            Proc { name: "Networking", parent: 0, x: 22.0, y: -98.0, r: 6.0, cpu: 0.30, at: 0.12, beat: 0.4 },
+            Proc { name: "Graphics", parent: 0, x: -26.0, y: -140.0, r: 5.2, cpu: 0.16, at: 0.18, beat: 0.8 },
+            Proc { name: "Indexer", parent: 4, x: 14.0, y: -182.0, r: 3.6, cpu: 0.01, at: 0.27, beat: 0.3 },
+        ],
+        files: [
+            File { name: "draft-07.txt", folder: "Documents", owner: 0, y: 34.0, at: 0.18 },
+            File { name: "library.db", folder: "Application Support", owner: 2, y: 82.0, at: 0.22 },
+            File { name: "Inter.ttc", folder: "Fonts", owner: 1, y: 128.0, at: 0.26 },
+            File { name: "session.log", folder: "Logs", owner: 0, y: -14.0, at: 0.20 },
+            File { name: "shader.cache", folder: "Caches", owner: 5, y: -112.0, at: 0.25 },
+            File { name: "export.pdf", folder: "Desktop", owner: 0, y: -62.0, at: 2.60 },
+        ],
+        servers: [
+            Server { name: "Cloudflare network", detail: "192.0.2.44  38 KB/s", owner: 4, y: -6.0, strands: 3, sent: 0.25, got: 0.95, at: 0.24 },
+            Server { name: "Amazon AWS network", detail: "198.51.100.7  4 KB/s", owner: 4, y: -58.0, strands: 2, sent: 0.55, got: 0.30, at: 0.29 },
+            Server { name: "203.0.113.90", detail: "port 443  idle", owner: 4, y: -110.0, strands: 1, sent: 0.0, got: 0.0, at: 0.34 },
+            Server { name: "Google network", detail: "192.0.2.8  1 KB/s", owner: 1, y: 100.0, strands: 1, sent: 0.30, got: 0.20, at: 0.32 },
+            Server { name: "Your network", detail: "10.0.0.12  2 KB/s", owner: 2, y: 46.0, strands: 1, sent: 0.35, got: 0.10, at: 3.40 },
+        ],
+        veins: Vec.with_capacity<Inst>(64), dots: Vec.with_capacity<Inst>(96), words: Vec.with_capacity<Inst>(64), icon: Vec.with_capacity<Inst>(1),
+    }
+}
+
+fn clamp01(x: f64) -> f64 { std.num.max(0.0, std.num.min(1.0, x)) }
+fn grow(t: f64, at: f64, len: f64) -> f64 { let k = 1.0 - clamp01((t - at) / len); 1.0 - k * k * k }
+/// Lands a little past 1 and settles.
+fn pop(t: f64, at: f64) -> f64 { let k = clamp01((t - at) / 0.26) - 1.0; if t < at { 0.0 } else { 1.0 + 2.6 * k * k * k + 1.6 * k * k } }
+/// A double beat, like a heart: strong, then soft.
+fn beat(phase: f64) -> f64 { let f = phase - std.f64.floor(phase); let g = if f > 0.20 { std.f64.exp(-(f - 0.20) * 9.0) * 0.55 } else { 0.0 }; std.num.max(std.f64.exp(-f * 11.0), g) }
+fn edge(y: f64) -> f64 { std.f64.sqrt(std.num.max(0.0, 178.0 * 178.0 - y * y)) * 0.62 }
+
+fn vein(mut out: Vec<Inst>, x0: f64, y0: f64, bx: f64, by: f64, cx: f64, cy: f64, x1: f64, y1: f64, c: Rgb, w: f64, front: f64, sent: f64, got: f64, seed: f64) {
+    if front <= 0.0 { return }
+    out.push(Inst { v: [x0.to_f32(), y0.to_f32(), bx.to_f32(), by.to_f32(), cx.to_f32(), cy.to_f32(), x1.to_f32(), y1.to_f32(), c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), w.to_f32(), front.to_f32(), sent.to_f32(), got.to_f32(), seed.to_f32()] })
+}
+fn dot(mut out: Vec<Inst>, x: f64, y: f64, r: f64, c: Rgb, a: f64, pulse: f64, ring: f64) {
+    if r <= 0.0 || a <= 0.0 { return }
+    out.push(Inst { v: [x.to_f32(), y.to_f32(), r.to_f32(), 0.0, 0.0, 0.0, 0.0, 0.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), pulse.to_f32(), ring.to_f32(), 0.0, 0.0] })
+}
+/// `align` is the part of the text's width that lies left of the anchor: 0, 0.5 or 1.
+fn word(mut out: Vec<Inst>, mut atlas: Atlas, face: Face, s: str, x: f64, y: f64, dx: f64, dy: f64, align: f64, c: Rgb, a: f64) needs { Ct, Kit, Rt } {
+    if a <= 0.01 { return }
+    let g = atlas.get(face, s)
+    let ox = dx - align * g.w.to_f64()
+    out.push(Inst { v: [ox.to_f32(), dy.to_f32(), g.w, g.h, g.u0, g.v0, g.u1, g.v1, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), x.to_f32(), y.to_f32(), 0.0, 0.0] })
+}
+
+/// Builds this frame's instances. `t` is seconds since the glass opened, (`ox`, `oy`) the heart's
+/// place relative to the centre of the glass, `out` 0 to 1 while closing.
+pub fn Scene.build(mut s: Scene, mut atlas: Atlas, t: f64, dt: f64, ox: f64, oy: f64, out: f64) needs { Ct, Kit, Rt } {
+    s.veins.clear()
+    s.dots.clear()
+    s.words.clear()
+    s.icon.clear()
+    let keep = 1.0 - out
+    // Depth: files lie a little behind the window plane, servers a little in front.
+    let (fx, fy) = (ox * 0.90, oy * 0.90)
+    let (sx, sy) = (ox * 1.08, oy * 1.08)
+    for i in 0..s.files.len() {
+        let f = s.files[i]
+        let o = s.procs[f.owner]
+        let (x, y) = (fx - edge(f.y), fy + f.y)
+        let g = grow(t, f.at, 0.30) * keep
+        let age = t - f.at - 0.22
+        let flash = if age > 0.0 { std.f64.exp(-age * 1.5) } else { 0.0 }
+        let (px, py) = (ox + o.x, oy + o.y)
+        let reach = std.num.max(12.0, std.num.min(52.0, (px - x) * 0.55))
+        vein(mut s.veins, px, py, px - reach, py, x + reach, y, x, y, PAPER, 0.55, g, flash * 0.9, 0.0, i.to_f64() * 0.37)
+        let a = clamp01(age / 0.14) * keep
+        dot(mut s.dots, x, y, 2.4 + flash * 1.6, PAPER, a, 0.12 + flash * 1.6, if age > 0.0 && age < 0.7 { age / 0.7 } else { 0.0 })
+        let lit = 0.80 + 0.20 * flash
+        word(mut s.words, mut atlas, .Strong, f.name, x, y, -10.0, -5.0, 1.0, COOL, a * lit)
+        word(mut s.words, mut atlas, .Small, f.folder, x, y, -10.0, -18.0, 1.0, MUTED, a * 0.95)
+    }
+    for i in 1..s.procs.len() {
+        let p = s.procs[i]
+        let q = s.procs[p.parent]
+        let g = grow(t, p.at, 0.20) * keep
+        let (x0, y0, x1, y1) = (ox + q.x, oy + q.y, ox + p.x, oy + p.y)
+        let m = (y0 + y1) * 0.5
+        vein(mut s.veins, x0, y0, x0, m, x1, m, x1, y1, BONE, 1.05, g, p.cpu * 0.8, 0.0, i.to_f64() * 0.21)
+    }
+    for i in 0..s.servers.len() {
+        let v = s.servers[i]
+        let o = s.procs[v.owner]
+        let (x, y) = (sx + edge(v.y) * 0.80, sy + v.y)
+        let g = grow(t, v.at, 0.46) * keep
+        let (px, py) = (ox + o.x, oy + o.y)
+        // Control points stay within the span, or a short vein folds back on itself.
+        let reach = std.num.max(12.0, std.num.min(46.0, (x - px) * 0.55))
+        for k in 0..v.strands {
+            let j = k.to_f64() - (v.strands - 1).to_f64() * 0.5
+            vein(mut s.veins, px, py, px + reach * (1.0 + j * 0.2), py + j * reach * 0.34, x - reach * (1.0 - j * 0.12), y - j * reach * 0.28, x, y, VEIN, if k == 0 { 1.55 } else { 0.85 }, g, v.sent, v.got, i.to_f64() * 0.29 + k.to_f64() * 0.41)
+        }
+        let age = t - v.at - 0.34
+        let a = clamp01(age / 0.16) * keep
+        let flash = if age > 0.0 { std.f64.exp(-age * 2.2) } else { 0.0 }
+        dot(mut s.dots, x, y, 3.6 + flash * 1.4, Rgb { r: 1.0, g: 0.50, b: 0.38 }, a, 0.35 + flash * 1.2 + 0.5 * (v.sent + v.got) * (0.6 + 0.4 * std.f64.sin(t * 5.0 + i.to_f64())), if age > 0.0 && age < 0.7 { age / 0.7 } else { 0.0 })
+        word(mut s.words, mut atlas, .Strong, v.name, x, y, 11.0, -4.5, 0.0, WARM, a)
+        word(mut s.words, mut atlas, .Small, v.detail, x, y, 11.0, -17.5, 0.0, SOFT, a)
+    }
+    for i in 0..s.procs.len() {
+        let rate = 0.55 + 2.1 * s.procs[i].cpu
+        s.procs[i].beat += dt * rate
+        let p = s.procs[i]
+        let b = beat(p.beat) * std.num.min(1.0, p.cpu * 2.2)
+        let k = pop(t, p.at + if i == 0 { 0.0 } else { 0.14 }) * keep
+        let (x, y) = (ox + p.x, oy + p.y)
+        let ring = p.beat - std.f64.floor(p.beat)
+        if i == 0 {
+            let half = 29.0 * k * (1.0 + 0.05 * b)
+            dot(mut s.dots, x, y, 27.0 * k, Rgb { r: 0.10, g: 0.32, b: 0.40 }, 0.9 * clamp01(k), 0.25 + b * 0.8, if p.cpu > 0.05 { std.num.max(0.001, ring) } else { 0.0 })
+            if k > 0.01 { s.icon.push(Inst { v: [x.to_f32(), y.to_f32(), half.to_f32(), clamp01(k).to_f32(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, b.to_f32(), 0.0, 0.0, 0.0] }) }
+            let a = clamp01((t - 0.18) / 0.16) * keep
+            word(mut s.words, mut atlas, .Title, p.name, x, y, 0.0, -50.0, 0.5, COOL, a)
+            word(mut s.words, mut atlas, .Body, "CPU 22%  312 MB", x, y, 0.0, -66.0, 0.5, MUTED, a)
+        } else {
+            dot(mut s.dots, x, y, p.r * k * (1.0 + 0.18 * b), BONE, clamp01(k), 0.10 + b, if p.cpu > 0.05 { std.num.max(0.001, ring) } else { 0.0 })
+            let a = clamp01((t - p.at - 0.24) / 0.16) * keep
+            word(mut s.words, mut atlas, .Body, p.name, x, y, 0.0, -p.r - 19.0, 0.5, COOL, a * 0.92)
+        }
+    }
+    word(mut s.words, mut atlas, .Small, "Synthetic data", 0.0, 0.0, 0.0, -236.0, 0.5, MUTED, 0.75 * keep)
+}
