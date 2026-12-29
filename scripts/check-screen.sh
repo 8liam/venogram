@@ -5,7 +5,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); run=/tmp/venogram-run; shots=${SHOTS:-/tmp/venogram-shots}
 app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=; mute=--quiet; synthetic=
-all="orbit idle rest fallback split hold kill life freeze clip menu welcome"
+all="orbit idle rest fallback split hold kill stuck life freeze clip menu welcome"
 [ $# -gt 0 ] || { echo "checks: $all"; exit 0; }
 mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
@@ -13,8 +13,8 @@ rm -rf "$app"; cp -R "$root/build/Venogram.app" "$run/"
 say() { if [ "$2" = ok ]; then echo "PASS $1 ${3:-}"; else echo "FAIL $1 ${3:-}"; bad=1; fi; }
 quiet() { i=0; until "$press" wait=0 >/dev/null; do sleep 2; i=$((i+1)); [ $i -lt 60 ] || { echo "SKIP the Mac is in use"; exit 2; }; done; }
 stage() { open -g -n /tmp/venogram-stage/Stage.app --args "$1" solid; sleep 0.8; stage=$(pgrep -nx Stage); }
-# start ARGS...: opens the app with a log and a watchdog for that one process.
-start() { rm -f "$run/log" "$run/err"; open -g -n --stderr "$run/err" "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 28; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; }
+# start ARGS...: opens the app with a log and a watchdog for that one process, which first notes where it is stuck.
+start() { rm -f "$run/log" "$run/err"; open -g -n --stderr "$run/err" "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 27; kill -0 "$pid" && sample "$pid" 1 -file "$shots/stuck.txt"; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; }
 finish() { i=0; while kill -0 "$pid" 2>/dev/null && [ $i -lt 280 ]; do sleep 0.1; i=$((i+1)); done; kill $dog 2>/dev/null || true; wait $dog 2>/dev/null || true; [ -s "$run/log" ] || { say "$1 wrote a log" no; cat "$run/err"; return 1; }; }
 # synthetic SHARE: a process with files and loopback connections. A line on descriptor 3 makes it open more of both.
 synthetic() { rm -rf "$run/files" "$run/in"; mkfifo "$run/in"; "$root/scripts/synthetic-app.py" "$run/files" "$1" few < "$run/in" > /dev/null 2>&1 & synthetic=$!; exec 3> "$run/in"; while [ ! -e "$run/files/ready" ]; do sleep 0.1; done; }
@@ -42,17 +42,23 @@ orbit)
     say "orbit window lookup" "$(is "$(get lookup_ms_p99) < 12")" "(p50 $(get lookup_ms_p50), p99 $(get lookup_ms_p99) ms)"
     say "orbit names the stage" "$(grep -q "last_under pid=$stage layer=901" "$run/log" && echo ok || echo no)" ;;
 idle)
-    start --seconds 12; finish idle
+    # Measured from the sixth second on: starting up is not rest.
+    start --seconds 15; sleep 6; share=$("$root/scripts/cpu-share.py" "$pid" 7); finish idle
     say "idle wakeups" "$(is "$(get wakes) == 0")" "($(get wakes) in $(get seconds) s)"
-    say "idle CPU" "$(is "$(get cpu_percent) < 0.1")" "($(get cpu_percent)% of one core)" ;;
+    say "idle CPU" "$(is "$share < 0.05")" "($share% of one core over 7 s)" ;;
 rest)
     # After a look the sampler rests: nettop ends within 6 seconds and nothing wakes the main thread.
     stage 6; start --seconds 11; sleep 0.6; "$press" down wait=1500 up >/dev/null; during=$(pgrep -P "$pid" nettop | wc -l); sleep 6; after=$(pgrep -P "$pid" nettop | wc -l); finish rest
     say "rest ends nettop" "$(is "$during == 1 && $after == 0")" "($((during)) while open, $((after)) six seconds later)"
     say "rest wakeups" "$(is "$(get wakes_at_rest) < 12")" "($(get wakes_at_rest) in all, with the key and the first press)" ;;
+stuck)
+    # The main thread stops for 20 seconds while the glass is open. The app must end itself, and the pointer come back.
+    stage 12; start --seconds 11 --stall; sleep 0.8; "$press" down wait=6500 up >/dev/null & sleep 2; hidden=$(/tmp/venogram-stage/pointer); sleep 5
+    say "stuck glass ends by itself" "$(kill -0 "$pid" 2>/dev/null && echo no || echo ok)" "($(cat "$run/err"))"; wait $! || true; kill $dog 2>/dev/null || true
+    say "stuck gives the pointer back" "$([ "$hidden" = hidden ] && [ "$(/tmp/venogram-stage/pointer)" = visible ] && echo ok || echo no)" "($hidden, then $(/tmp/venogram-stage/pointer))" ;;
 life)
     # A look at a process that opens a file and a connection meanwhile, filmed and laid out frame by frame.
-    silence; synthetic 0.3; stage 9; mute=; rm -f "$shots/life.mov"; screencapture -x -v -V 6 -R200,360,600,600 "$shots/life.mov" & film=$!
+    silence; synthetic 0.3; stage 12; mute=; rm -f "$shots/life.mov"; screencapture -x -v -V 9 -R200,360,600,600 "$shots/life.mov" & film=$!
     sleep 1.2; start --at 500 420 --seconds 3.6 --pid $synthetic; sleep 1.7; echo more >&3; finish life; mute=--quiet; wait $film; kill $synthetic; synthetic=; exec 3>&-
     say "life contact sheet" "$("$root/scripts/contact-sheet.py" "$shots/life.mov" "$shots/life.png" | cut -d' ' -f1)" "(see $shots/life.png)"
     say "life sounds" "$(is "$(get loaded) == 4 && $(get played_open) == 1 && $(get played_close) == 1 && $(get played_vein) == 1 && $(get played_file) >= 1")" "(open $(get played_open), close $(get played_close), vein $(get played_vein), file $(get played_file))"
@@ -103,7 +109,7 @@ hold)
     say "hold opens once" "$(is "$(get opens) == 1 && $(get cancelled) == 2")" "(opened $(get opens), cancelled $(get cancelled))"
     say "hold leaves the desktop as it was" "$(same "$shots/before.png" "$shots/after.png")" ;;
 kill)
-    stage 8; start --seconds 6; sleep 0.8; "$press" down wait=900 up >/dev/null & sleep 0.7; hidden=$(/tmp/venogram-stage/pointer); kill -9 "$pid"; wait $! 2>/dev/null || true; sleep 0.6
+    stage 12; start --seconds 9; sleep 1.5; "$press" down wait=2200 up >/dev/null & sleep 1.5; hidden=$(/tmp/venogram-stage/pointer); kill -9 "$pid"; wait $! 2>/dev/null || true; sleep 0.6
     say "kill the pointer was hidden and came back" "$([ "$hidden" = hidden ] && [ "$(/tmp/venogram-stage/pointer)" = visible ] && echo ok || echo no)" "($hidden, then $(/tmp/venogram-stage/pointer))" ;;
 *) echo "unknown check $check. Checks: $all"; exit 1 ;;
 esac; [ -z "$stage" ] || kill "$stage" 2>/dev/null || true; stage=; [ -z "$synthetic" ] || kill "$synthetic" 2>/dev/null || true; synthetic=; done

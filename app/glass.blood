@@ -19,14 +19,16 @@ const ASK_AGAIN: f64 = 1.0
 const MOST_ICONS: u64 = 4
 /// Longest step of the picture, so that a hiccup does not make it jump.
 const LONGEST_STEP: f64 = 0.05
+/// Seconds between two signs of life for the guard.
+const PULSE_EVERY: f64 = 0.5
 /// Without a frame for this long the display link is stuck, and the loop goes on by itself.
 const STUCK: f64 = 0.25
 /// Seconds at each stop of `--tour`, and to get there.
 const STOP_TIME: f64 = 3.0
 const TRAVEL: f64 = 0.6
 
-/// The channels to the workers: the sampler, the scout and the one that writes clips.
-pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots: std.sync.Channel<model.Snapshot>, pub asks: std.sync.Sink<Ask>, pub finds: std.sync.Channel<Found>, pub clips: std.sync.Sink<Job> }
+/// The channels to the workers: the sampler, the scout, the one that writes clips and the guard.
+pub linear struct Wires { pub orders: std.sync.Sink<model.Order>, pub snapshots: std.sync.Channel<model.Snapshot>, pub asks: std.sync.Sink<Ask>, pub finds: std.sync.Channel<Found>, pub clips: std.sync.Sink<Job>, pub pulses: std.sync.Sink<Pulse> }
 
 /// Why the glass is open.
 @derive(Copy) pub enum Cause {
@@ -55,6 +57,8 @@ pub enum Path { Pointer, Orbit(Rect), Still(Pt), Tour(Vec<Stop>) }
 pub struct Glass {
     pub renderer: Renderer, pub overlay: Overlay, pub anatomy: anatomy.Anatomy, scene: Scene, state: State, pub path: Path, pub key: HoldKey
     fields: Fields, icons: Vec<(i32, Obj)>, reel: anatomy.Reel, cursor: Cursor, pub stats: Stats, pub sounds: Sounds, heard: (u64, u64), hand: Hand, pub wants_clip: bool
+    /// When the guard last heard of a frame, or nothing while it sleeps.
+    pulsed: Option<f64>
     /// The pid of `--pid`, or 0 to look under the pointer.
     fixed: i32, me: i32
     under: Owner, other: Option<(Found, f64)>, looked: u64
@@ -66,7 +70,7 @@ pub struct Glass {
 pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds, fixed: i32) -> Glass needs { Base, Os, Point, Rt, std.Unsafe } {
     Glass {
         renderer, overlay: move overlay, anatomy: anatomy.Anatomy.new(), scene: Scene { frame: anatomy.Frame.new(), icon: .None, t: 0.0, wave: 1.0 }
-        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], reel: anatomy.Reel.new(), cursor: Cursor.new(), stats: Stats.new(), sounds: move sounds, heard: (0, 0), hand: Hand.new(), wants_clip: false
+        state: .Shut, path: .Pointer, key: .RightOption, fields: Fields.new(), icons: [], reel: anatomy.Reel.new(), cursor: Cursor.new(), stats: Stats.new(), sounds: move sounds, heard: (0, 0), hand: Hand.new(), wants_clip: false, pulsed: .None
         fixed, me: std.os.current_pid().to_i32(), under: Owner { window: 0, pid: 0, layer: 0 }, other: .None, looked: 0, asked: (0, 0.0)
         place: Pt { x: 0.0, y: 0.0 }, home: Pt { x: 0.0, y: 0.0 }, last: 0.0, reduced: false, stop: 0
     }
@@ -191,6 +195,7 @@ pub fn Glass.shut(mut g: Glass, w: Wires) needs { Keys, Point, Post, Rt, Win } {
     if !g.is_showing() { return }
     g.unhand()
     g.overlay.hide()
+    g.rest(w)
     g.cursor.hide(false)
     let _ = w.orders.try_send(.Rest)
     g.state = if g.key.down() { .Spent } else { .Shut }
@@ -269,12 +274,21 @@ fn Glass.listen(mut g: Glass) needs { Audio, Os } {
     g.heard = (files, servers)
 }
 
+/// Tells the guard that no frames are to be expected. The next frame wakes it again.
+pub fn Glass.rest(mut g: Glass, w: Wires) {
+    if g.pulsed.is_none() { return }
+    g.pulsed = .None
+    // This one must arrive, or the guard would take the silence for a stuck glass.
+    let _ = w.pulses.send(.Rest)
+}
+
 /// Draws one frame.
 pub fn Glass.draw(mut g: Glass, w: Wires) needs { Audio, Base, Ct, Keys, Kit, Mtl, Os, Post, Rt, Win } {
     let now = Os.now()
     let opened = match g.state { .Open { since, .. } => since, .Frozen { since, .. } => since, .Closing { opened, .. } => opened, _ => return }
     // The recording ends where the glass freezes or closes.
     let filming = g.state is .Open { .. }
+    if now - (g.pulsed ?? 0.0) >= PULSE_EVERY { g.pulsed = .Some(now); let _ = w.pulses.try_send(.Alive) }
     while w.snapshots.try_recv() is .Ok(s) { if filming { g.reel.take(s) }; g.anatomy.take(move s) }
     let times = g.overlay.times()
     // The first frame is drawn before the display link runs, so there is no interval before its first tick.

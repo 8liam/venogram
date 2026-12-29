@@ -1,0 +1,32 @@
+/// Ends the app when the glass is stuck. Every frame is handed to WindowServer, and on a Mac that is short of memory or
+/// very busy that call may never return. A glass that hangs over the desktop with the pointer hidden is the worst thing
+/// this app could do. When a process ends, macOS takes its panels away and shows the pointer again.
+namespace venogram
+
+/// The main thread says that it still draws, or that nothing is on screen and it may sleep.
+@derive(Copy, Eq) pub enum Pulse { Alive, Rest }
+/// Two waits of this long without a pulse mean that the main thread is stuck. One alone may be the Mac waking from sleep.
+const GUARD_WAIT: u64 = 1_500_000_000
+/// Exit status of an app that was stuck.
+const STUCK_STATUS: i32 = 9
+
+/// Watches between the first `Alive` and the next `Rest`, and sleeps otherwise. Returns when the channel closes.
+pub fn guard(pulses: std.sync.Channel<Pulse>) needs { Os, std.sys.Stdio } {
+    let (watching, silent) = (false, false)
+    loop {
+        if !watching {
+            let p = pulses.recv() ?? { return }
+            watching = p == Pulse.Alive
+            silent = false
+            continue
+        }
+        match pulses.recv_timeout(GUARD_WAIT) {
+            .Ok(p) => { watching = p == Pulse.Alive; silent = false },
+            .Err(.Closed) => return,
+            .Err(.Timeout) => {
+                if silent { std.sys.Stdio.eprintln("Venogram ended because the display stopped taking frames."); Os.leave(STUCK_STATUS) }
+                silent = true
+            },
+        }
+    }
+}

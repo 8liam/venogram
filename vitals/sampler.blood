@@ -296,6 +296,7 @@ pub fn sample(orders: std.sync.Channel<model.Order>, flow_orders: std.sync.Sink<
         let _ = out.try_send(s.snapshot())
         usage_at = t + USAGE_EVERY
     }
-    // Closing the channel is what ends `read_flows`.
+    // Closing both channels is what ends `read_flows`: it may wait for an order, or for room for a sample.
     std.sync.Sink.close(flow_orders)
+    std.sync.Channel.close(flow_samples)
 }

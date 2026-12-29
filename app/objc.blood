@@ -39,6 +39,8 @@ pub shareable extern service Os {
     fn ax_ok() -> bool = "AXIsProcessTrusted"
     fn listen_ok() -> bool = "CGPreflightListenEventAccess"
     fn now() -> f64 = "CACurrentMediaTime"
+    fn nap(microseconds: u32) -> i32 = "usleep"
+    fn leave(status: i32) = "_exit"
     fn device() -> Option<Obj> = "MTLCreateSystemDefaultDevice"
 }
 

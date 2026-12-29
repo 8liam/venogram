@@ -19,6 +19,9 @@ fn dump(opts: Options, table: str, w: Wires) -> bool needs { Os, std.Unsafe, std
 
 /// Time that a check may spend on writing its clip.
 const CLIP_WAIT: f64 = 60.0
+/// With `--stall` the main thread stops here while the glass is open, to try the guard. In seconds and microseconds.
+const STALL_AFTER: f64 = 2.0
+const STALL_FOR: u32 = 20_000_000
 /// Time left at the end of a check for the glass to shut.
 const SHUT_BEFORE: f64 = 0.35
 const RUN_LOOP_MODE: str = "kCFRunLoopDefaultMode"
@@ -75,13 +78,18 @@ fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, 
                 .Some(.Click) => g.click_outside(),
                 .Some(.Clip(frames)) => { s.written(mut g, frames, renderer); if opts.mode == Mode.Clip { end = now } },
                 .Some(.Pick(tag)) => if pick_of(tag) is .Some(p) { s.pick(p, mut g, renderer, w) },
-                .None => if !g.take_event(ev, w) { Kit.send_event(app, ev) },
+                .None => if !g.take_event(ev, w) {
+                    // An open menu keeps this call busy for as long as the person reads it.
+                    g.rest(w)
+                    Kit.send_event(app, ev)
+                },
             }
             continue(Kit.next_event(app, ANY_EVENT, past, mode, true))
         }
         let was = g.is_showing()
         g.advance(Os.now(), w)
         if g.is_showing() && (due || !was) { g.draw(w) }
+        if opts.stall && g.is_showing() && Os.now() - start > STALL_AFTER { let _ = Os.nap(STALL_FOR) }
         Rt.pool_pop(pool)
     }
     g.shut(w)
@@ -103,7 +111,8 @@ pub fn main() -> u8 {
         let orders: std.sync.Channel<model.Order> = std.sync.Channel.new<model.Order>(8)
         let asks: std.sync.Channel<Ask> = std.sync.Channel.new<Ask>(8)
         let jobs: std.sync.Channel<Job> = std.sync.Channel.new<Job>(1)
-        let w = Wires { orders: orders.sink(), snapshots: std.sync.Channel.new<model.Snapshot>(2), asks: asks.sink(), finds: std.sync.Channel.new<Found>(4), clips: jobs.sink() }
+        let pulses: std.sync.Channel<Pulse> = std.sync.Channel.new<Pulse>(8)
+        let w = Wires { orders: orders.sink(), snapshots: std.sync.Channel.new<model.Snapshot>(2), asks: asks.sink(), finds: std.sync.Channel.new<Found>(4), clips: jobs.sink(), pulses: pulses.sink() }
         let flow_orders: std.sync.Channel<vitals.FlowOrder> = std.sync.Channel.new<vitals.FlowOrder>(8)
         let flow_samples: std.sync.Channel<vitals.FlowSample> = std.sync.Channel.new<vitals.FlowSample>(2)
         let (to_flows, from_flows, to_main, from_scout) = (flow_orders.sink(), flow_samples.sink(), w.snapshots.sink(), w.finds.sink())
@@ -113,11 +122,14 @@ pub fn main() -> u8 {
             let sampler = fork { vitals.sample(orders, to_flows, flow_samples, to_main, table) }
             let helper = fork { scout(asks, from_scout, renderer.dev) }
             let cutter = fork { cut_clips(jobs, renderer) }
+            let guardian = fork { guard(pulses) }
             let ok = true
             if opts.mode == Mode.Dump { ok = dump(opts, table, w) } else { log.push(run(opts, resources, table, renderer, app, start, w)) }
             let _ = w.orders.send(.Quit)
             std.sync.Sink.close(w.asks)
             std.sync.Sink.close(w.clips)
+            std.sync.Sink.close(w.pulses)
+            std.tasks.Task.join_ok(move guardian)
             std.tasks.Task.join_ok(move cutter)
             std.tasks.Task.join_ok(move helper)
             std.tasks.Task.join_ok(move sampler)
@@ -128,7 +140,9 @@ pub fn main() -> u8 {
         std.sync.Sink.release(move to_flows)
         std.sync.Sink.release(move to_main)
         std.sync.Sink.release(move from_scout)
-        let Wires { orders: to_sampler, snapshots, asks: to_scout, finds, clips: to_cutter } = move w
+        let Wires { orders: to_sampler, snapshots, asks: to_scout, finds, clips: to_cutter, pulses: to_guard } = move w
+        std.sync.Sink.release(move to_guard)
+        std.sync.Channel.release(move pulses)
         std.sync.Sink.release(move to_cutter)
         std.sync.Channel.release(move jobs)
         std.sync.Sink.release(move to_scout)
