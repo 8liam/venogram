@@ -27,6 +27,8 @@ README and logo: launch a separate agent at the same moment as the implementer. 
 | Orchestrator | 6ab0c6a9-e5c7-408a-b778-14b2415eb3a6 | | claude-opus-5-6, high |
 | Researcher | thread:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A0b2b29c2-d9dc-466b-8600-4ff0bb11f9b7 | node:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A0b2b29c2-d9dc-466b-8600-4ff0bb11f9b7 | claude-opus-5-6, xhigh (confirmed by launch result) |
 | Data scout | thread:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A4ff9f226-9a2f-47f9-b2be-17a17a131e6b | node:delegated-task:command%3Amcp%3A957857c0-1663-4bd9-99cb-a3d82c3dec73%3Adelegate-task%3A4ff9f226-9a2f-47f9-b2be-17a17a131e6b | claude-opus-5-6, medium |
+| Implementer | mcp:launch:654b3b7768dc5ea68feb0cee38471487b4704de65d963b1ec38e4ec375cf47ba | | claude-opus-5-6, high (confirmed by launch result) |
+| README and logo | mcp:launch:46aab201b8fc70c9cd3e7deed7b63e1cd0f679d43013c9b5b10d9cf949e14305 | | claude-opus-5-6, medium. Worktree branch `docs/readme` |
 
 ## Test machine
 
