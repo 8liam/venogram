@@ -14,7 +14,8 @@ say() { if [ "$2" = ok ]; then echo "PASS $1 ${3:-}"; else echo "FAIL $1 ${3:-}"
 # How busy the GPU is, in percent. Another program that fills it makes every window late, ours too.
 gpu_load() { ioreg -r -d1 -c IOAccelerator | sed -n 's/.*"Device Utilization %"=\([0-9]*\).*/\1/p' | head -1; }
 quiet() { i=0; until "$press" wait=0 >/dev/null; do sleep 2; i=$((i+1)); [ $i -lt 60 ] || { echo "SKIP the Mac is in use"; exit 2; }; done
-    i=0; until [ "$(gpu_load)" -lt 60 ]; do sleep 2; i=$((i+1)); [ $i -lt 40 ] || { echo "SKIP another program fills the GPU"; exit 2; }; done; }
+    # Three calm readings in a row, because a program that renders pauses between its pictures.
+    i=0; calm=0; while [ $calm -lt 3 ]; do if [ "$(gpu_load)" -lt 50 ]; then calm=$((calm+1)); else calm=0; fi; sleep 0.7; i=$((i+1)); [ $i -lt 120 ] || { echo "SKIP another program fills the GPU"; exit 2; }; done; }
 stage() { open -g -n /tmp/venogram-stage/Stage.app --args "$1" solid; sleep 0.8; stage=$(pgrep -nx Stage); }
 # start ARGS...: opens the app with a log and a watchdog for that one process, which first notes where it is stuck.
 start() { rm -f "$run/log" "$run/err"; open -g -n --stderr "$run/err" "$app" --args --log "$run/log" $mute "$@"; i=0; pid=; while [ -z "$pid" ] && [ $i -lt 30 ]; do sleep 0.1; pid=$(pgrep -nx Venogram || true); i=$((i+1)); done; ( sleep 27; kill -0 "$pid" && sample "$pid" 1 -file "$shots/stuck.txt"; kill -9 "$pid" ) >/dev/null 2>&1 & dog=$!; ( while kill -0 "$pid"; do gpu_load; sleep 0.5; done ) >> "$run/gpu" 2>/dev/null & }

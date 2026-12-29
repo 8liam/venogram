@@ -97,3 +97,59 @@ Considered: no root `package.blood`, as ARCHITECTURE.md had it. Blood refuses `s
 ## 24. One person builds all of it
 
 Considered: two helper agents for the data engine and the anatomy, which the handover allows. The interfaces were already settled in one head, and builds and the screen are shared, so helpers would mostly wait.
+
+## 25. Slow questions go to a worker, called the scout
+
+Considered: asking for the owner and icon on the main thread, as the spike did. WindowServer took up to 9 ms and an icon up to 80 ms. The main thread now asks only for a window number, after its frame is on the way, so the lookup has to end before the next frame. The check asks for a 99th percentile under 12 ms instead of 1 ms for that reason.
+
+## 26. `nettop` starts 120 ms into a press
+
+Considered: starting it at the press. Every use of right Option for typing would have started a process. libproc shows the first servers until `nettop` answers.
+
+## 27. A sixth place for processes, and file or server names cut by width too
+
+Considered: five places and 20 characters only. Browsers and Electron apps have many helpers. Twenty wide letters can still cross the rim, so a label that does not fit is cut further. Files that several processes hold open are drawn once, and parts of the app's own bundle rank last.
+
+## 28. Short names in the glass, full names on the card
+
+Considered: the full names everywhere. `Amazon AWS network` with an address and a rate does not fit beside a vein. A helper called `Name Helper (Renderer)` is drawn as `Renderer`. The card has every name in full.
+
+## 29. A rate that is not known yet is left blank
+
+Considered: `idle` until the first sample. `idle` would be a claim about traffic that nobody has measured.
+
+## 30. The hold key shows a window's app, and nothing below or above
+
+Considered: looking at menus, panels and the Dock too. The tour and the lookup take ordinary windows, layer 0, for real apps. Anything else is shown as no window or as owned by the system.
+
+## 31. No card until the pointer has moved after the click
+
+Considered: showing the card at once. The click lands on something almost always, and a card would cover the picture that was just frozen. Buttons act when the mouse button comes up, as everywhere on the Mac.
+
+## 32. A clip records what the glass was told, not what it drew
+
+Considered: keeping pictures. The reel holds snapshots, steps and window changes for 8 seconds and plays them again, so a clip has 60 frames for each second even if the display missed some. Recording ends when the glass freezes or closes. The file gets its name only when it is complete, and Finder shows it.
+
+## 33. The first glass leaves the pointer alone
+
+Considered: the same glass as with the key. Nobody asked for it, so the pointer stays visible, clicks go to the app below, and the glass keeps wholly on the display. It closes toward the menu bar item in 0.45 s, long enough for the eye to follow. Holding the key turns it into an ordinary look.
+
+## 34. Focus goes back after a dialog
+
+Considered: leaving Venogram in front. The app has no window of its own, so after an alert or the save panel the app that was in front is brought back.
+
+## 35. The icon is drawn with a smaller glass
+
+Considered: the glass at its real 500 points. Lines of 1 point vanish at 32 pixels. The icon uses the same renderer with a glass of radius 108, so lines and nodes are thicker.
+
+## 36. A stuck glass ends the app
+
+Considered: waiting for WindowServer. Twice on a Mac that was out of memory a frame never came back and the glass stayed on screen. See the guard in ARCHITECTURE.md. It did not happen again in 113 runs made to provoke it, so the cause is known only from the system log, which named a display fence that timed out.
+
+## 37. Checks wait for a free GPU
+
+Considered: measuring at any time. With all CPU cores busy the glass misses no frame. When another program keeps the GPU at 100 percent, every window on the Mac is late, this one too. The checks note GPU load, repeat a failed run only if the load passed 80 percent, and print each failure.
+
+## 38. Sound checks use silent files
+
+Considered: playing the tones. The same calls run with every sample at zero, so a check at night wakes nobody.

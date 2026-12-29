@@ -1,6 +1,8 @@
 // Test stage: covers the display with a plain background and synthetic app windows, light and dark,
 // so that screenshots never contain anything of the person's. argv[1] = seconds.
 // With "solid" as argv[2] the windows take mouse clicks, so none reaches a real app. Where each click landed is written to clicks.txt beside the bundle.
+// "live" makes it a small app with helpers, files and connections, see live.h. "live online" uses public web servers.
+#import "live.h"
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 @interface Win : NSView { @public BOOL dark; NSString *title; int kind; } @end
@@ -24,7 +26,10 @@
 }
 @end
 int main(int argc, char **argv) { @autoreleasepool {
-    BOOL solid = argc > 2 && !strcmp(argv[2], "solid"); [@"" writeToFile:@"/tmp/venogram-stage/clicks.txt" atomically:YES encoding:4 error:nil]; double secs = argc > 1 ? atof(argv[1]) : 10; NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyAccessory;
+    if (argc > 2 && !strcmp(argv[1], "helper")) return helper(atof(argv[2]));
+    BOOL solid = NO, lively = NO, online = NO; for (int i = 2; i < argc; i++) { solid |= !strcmp(argv[i], "solid"); lively |= !strcmp(argv[i], "live"); online |= !strcmp(argv[i], "online"); }
+    if (lively) live(online);
+    [@"" writeToFile:@"/tmp/venogram-stage/clicks.txt" atomically:YES encoding:4 error:nil]; double secs = argc > 1 ? atof(argv[1]) : 10; NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyAccessory;
     NSRect f = NSScreen.mainScreen.frame; static NSMutableArray *keep; keep = [NSMutableArray new];
     NSPanel *p = [[NSPanel alloc] initWithContentRect:f styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
     p.level = 900; p.ignoresMouseEvents = !solid; p.hidesOnDeactivate = NO; p.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
