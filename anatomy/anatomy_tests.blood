@@ -1,0 +1,292 @@
+namespace anatomy
+
+const NS: u64 = 1_000_000_000
+const LONG: str = "Wide Window Manager With A Very Long Name (Renderer).txt"
+
+fn proc(id: u64, parent: u64, cpu: f64) -> model.Proc { model.Proc { id, pid: id.to_i32(), parent, name: "Worker $id", path: "/Applications/Sample.app/Worker$id", cpu, memory: 90_000_000, readable: true, link: if id == 1 { .Root } else { .Child } } }
+fn file(id: u64, owner: u64) -> model.File { model.File { id, owner, name: "note $id.txt", folder: "Folder $id", path: "/tmp/Folder $id/note $id.txt", quiet: false } }
+fn server(id: u64, owner: u64, rate: f64) -> model.Server { model.Server { id, owner, address: "198.51.100.$id", port: 443, proto: "TCP", label: .Bare, count: 2, sent: rate, got: rate } }
+/// The app itself is process 1. Processes 2, 3 and so on have CPU falling from 0.40.
+fn sample(at: f64, procs: u64, files: u64, servers: u64) -> model.Snapshot {
+    let s = no_snapshot()
+    s.target = 7
+    s.at_ns = (at * 1e9).to_u64() + NS
+    s.flows_ready = true
+    for i in 1..=procs { s.procs.push(proc(i, if i == 1 { 0 } else { 1 }, if i == 1 { 0.05 } else { 0.42 - 0.01 * i.to_f64() })) }
+    for i in 1..=files { s.files.push(file(100 + i, 1)) }
+    for i in 1..=servers { s.servers.push(server(i, 1 + i % procs, 9000.0 - 1000.0 * i.to_f64())) }
+    s
+}
+fn opened(move title: str) -> Anatomy { let a = Anatomy.new(false); a.open(.App { pid: 7, title: move title }); a }
+fn run(mut a: Anatomy, seconds: f64) { for _ in 0..(seconds * 60.0).to_u64() { a.step(1.0 / 60.0, 0.0, 0.0) } }
+fn proc_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for i in 1..7 { v.push(if a.nodes[i].life.is_here() { a.nodes[i].id } else { 0 }) }; v }
+fn file_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for l in a.leaves { v.push(if l.life.is_here() { l.id } else { 0 }) }; v }
+fn server_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for l in a.veins { v.push(if l.life.is_here() { l.id } else { 0 }) }; v }
+
+test "items keep their places and the counts add up" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 11, 9, 7))
+    let (p, f, s) = (proc_ids(a), file_ids(a), server_ids(a))
+    assert p == [2, 3, 4, 5, 6, 7]
+    assert f == [101, 102, 103, 104, 105, 106]
+    assert s == [1, 2, 3, 4, 5]
+    assert a.hidden() == (4, 3, 2)
+    for k in 1..20 { run(mut a, 0.25); a.take(sample(k.to_f64() * 0.25, 11, 9, 7)) }
+    assert proc_ids(a) == p
+    assert file_ids(a) == f
+    assert server_ids(a) == s
+    assert a.labels[L_FOOT].text == "+4 processes  +3 files  +2 servers"
+    assert a.new_files == 0 && a.new_servers == 0
+}
+
+test "a process enters only after beating the lowest by half for a second" {
+    let a = opened("Sample")
+    let entered: f64 = 0.0
+    for k in 0..40 {
+        let t = k.to_f64() * 0.25
+        let s = sample(t, 9, 0, 0)
+        if t >= 2.0 { s.procs[8].cpu = 0.9 }
+        a.take(move s)
+        if entered == 0.0 && proc_ids(a).contains(9) { entered = t }
+        run(mut a, 0.25)
+    }
+    assert entered >= 3.0 && entered < 5.0
+    assert !proc_ids(a).contains(7)
+}
+
+test "a new file and a new server arrive with a sound, and gone ones leave" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 2, 7, 2))
+    run(mut a, 2.0)
+    let s = sample(2.0, 2, 7, 3)
+    s.files.push(file(200, 1))
+    a.take(s.clone())
+    assert a.new_servers == 1
+    assert !file_ids(a).contains(200)
+    run(mut a, 0.3)
+    a.take(move s)
+    assert file_ids(a).contains(200)
+    assert a.new_files == 1
+    a.take(sample(3.0, 1, 0, 0))
+    assert file_ids(a) == [0, 0, 0, 0, 0, 0]
+    run(mut a, 0.3)
+    for l in a.leaves { assert l.life.is_free() }
+    assert a.labels[L_SIDE].text.starts_with("No open")
+    assert a.labels[L_FOOT].text.is_empty()
+}
+
+test "a process we may not read yields no number" {
+    let a = opened("Secret Agent")
+    let s = sample(0.0, 1, 0, 0)
+    s.procs[0].readable = false
+    s.procs[0].cpu = 0.77
+    s.procs[0].memory = 123_000_000
+    s.flows_ready = false
+    s.notes.push(model.Note.SystemOwned)
+    a.take(move s)
+    run(mut a, 1.0)
+    let f = Frame.new()
+    a.frame(mut f)
+    assert a.labels[L_STATS].text == "Owned by the system."
+    for w in f.words { for c in a.labels[w.label()].text.chars() { assert c < '0' || c > '9' } }
+    for l in process_card(model.Proc { readable: false, ..proc(5, 1, 0.77) }, "Agent") { assert !l.contains("CPU ") && !l.contains("77") || l.contains("does not share") }
+    assert a.nodes[0].want_cpu == 0.0
+}
+
+test "no traffic, no pulse" {
+    let a = opened("Sample")
+    let s = sample(0.0, 1, 0, 2)
+    s.servers[1].sent = 0.0
+    s.servers[1].got = -1.0
+    a.take(move s)
+    run(mut a, 1.0)
+    let f = Frame.new()
+    a.frame(mut f)
+    assert f.links.len() == 4
+    assert f.links[0].v[13] > 0.0 && f.links[0].v[14] > 0.0
+    assert f.links[2].v[13] == 0.0 && f.links[2].v[14] == 0.0
+}
+
+test "the same input gives the same frame, and frames allocate nothing" {
+    let (a, b) = (opened("Sample"), opened("Sample"))
+    a.take(sample(0.0, 9, 9, 7))
+    b.take(sample(0.0, 9, 9, 7))
+    let (f, g) = (Frame.new(), Frame.new())
+    a.frame(mut f)
+    b.frame(mut g)
+    let before = std.perf.heap_allocs()
+    for i in 0..1000 {
+        let x = i.to_f64() * 3.0
+        a.step(1.0 / 60.0, x, 0.0)
+        a.frame(mut f)
+    }
+    assert std.perf.heap_allocs() == before
+    for i in 0..1000 { b.step(1.0 / 60.0, i.to_f64() * 3.0, 0.0) }
+    b.frame(mut g)
+    assert f.links.len() == g.links.len() && f.words.len() == g.words.len()
+    for i in 0..f.links.len() { for k in 0..16 { assert f.links[i].v[k] == g.links[i].v[k] } }
+}
+
+test "moving to another app lets the old one leave first" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 3, 3, 3))
+    run(mut a, 1.0)
+    a.swap(.App { pid: 8, title: "Other" })
+    let s = sample(0.0, 1, 1, 0)
+    s.target = 8
+    a.take(move s)
+    assert a.pid() == 8 && a.labels[L_TITLE].text == "Sample"
+    run(mut a, 0.2)
+    assert a.labels[L_TITLE].text == "Other"
+    assert file_ids(a) == [101, 0, 0, 0, 0, 0]
+    a.swap(.Nothing)
+    run(mut a, 0.2)
+    assert a.labels[L_MIDDLE].text == "Move over a window"
+}
+
+test "an app that quits says so and leaves" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 3, 3, 3))
+    run(mut a, 1.0)
+    let s = sample(1.0, 0, 0, 0)
+    s.notes.push(model.Note.Gone)
+    a.take(move s)
+    assert a.labels[L_STATS].text == "This app has quit"
+    run(mut a, 0.8)
+    assert a.labels[L_TITLE].text == "Sample" && a.pid() == 7
+    run(mut a, 0.5)
+    assert a.pid() == 0
+}
+
+/// Box of a word on screen, as the shader places it.
+fn box_of(a: Anatomy, w: Inst) -> (f64, f64, f64, f64) {
+    let t = a.labels[w.label()]
+    let (ax, ay) = bend(w.v[12].to_f64(), w.v[13].to_f64())
+    let wide = width(t.face, t.text)
+    let x = ax + w.v[0].to_f64() - w.v[2].to_f64() * wide
+    let y = ay + w.v[1].to_f64()
+    (x, y, x + wide, y + t.face.height())
+}
+
+/// Every label that crosses the rim or another label.
+fn clashes(a: Anatomy, words: Vec<Inst>) -> str {
+    let out = ""
+    for i in 0..words.len() {
+        let (x0, y0, x1, y1) = box_of(a, words[i])
+        for (x, y) in [(x0, y0), (x0, y1), (x1, y0), (x1, y1)] {
+            let r = std.f64.sqrt(x * x + y * y)
+            if r > RADIUS - 2.0 { out.push("outside ${a.labels[words[i].label()].text} at $x $y\n") }
+        }
+        for k in 0..i {
+            let (u0, v0, u1, v1) = box_of(a, words[k])
+            // Fonts leave empty space above and below, so two rows of one label may share 2 points.
+            if x0 < u1 && u0 < x1 && y0 + 1.0 < v1 - 1.0 && v0 + 1.0 < y1 - 1.0 {
+                out.push("${a.labels[words[i].label()].text} ($x0 $y0 $x1 $y1) over ${a.labels[words[k].label()].text} ($u0 $v0 $u1 $v1)\n")
+            }
+        }
+    }
+    out
+}
+
+/// Every place taken, with the longest names.
+fn crowded() -> model.Snapshot {
+    let s = sample(0.0, 30, 60, 12)
+    for i in 0..s.procs.len() { s.procs[i].name = LONG.clone() }
+    for i in 0..s.files.len() { s.files[i].name = LONG.clone(); s.files[i].folder = LONG.clone() }
+    for i in 0..s.servers.len() { s.servers[i].address = "2001:db8:1234:5678:9abc:def0:1234:5678"; s.servers[i].sent = 888_000.0; s.servers[i].got = 8.0 - i.to_f64(); if i % 2 == 0 { s.servers[i].label = .Network("Microsoft Azure") } }
+    s
+}
+
+test "no label crosses the rim or another label" {
+    let a = opened(LONG.clone())
+    a.take(crowded())
+    run(mut a, 1.5)
+    let f = Frame.new()
+    a.frame(mut f)
+    assert f.words.len() == 3 + 6 + 12 + 10
+    assert clashes(a, f.words) == ""
+}
+
+test "system text and the side message fit" {
+    let a = opened(LONG.clone())
+    let s = sample(0.0, 1, 0, 0)
+    s.notes.push(model.Note.SystemOwned)
+    s.notes.push(model.Note.FlowsLimited)
+    a.take(move s)
+    run(mut a, 1.5)
+    let f = Frame.new()
+    a.frame(mut f)
+    assert f.words.len() == 7
+    assert clashes(a, f.words) == ""
+}
+
+test "a frozen glass shows a card inside the rim for every item" {
+    let a = opened("Sample")
+    a.take(crowded())
+    run(mut a, 1.5)
+    a.freeze("14:02:07")
+    assert a.labels[L_FOOT].text == "Frozen 14:02:07"
+    let f = Frame.new()
+    for i in 0..18 {
+        let s: Spot = if i < 7 { .Proc(i) } else if i < 13 { .File(i - 7) } else { .Server(i - 13) }
+        let (x, y) = a.spot_at(s)
+        run(mut a, 0.2)
+        a.point(x, y)
+        run(mut a, 0.5)
+        assert a.spot == Option.Some(s)
+        a.frame(mut f)
+        assert clashes(a, f.notes) == ""
+        let c = f.plates[f.plates.len() - 1]
+        assert c.v[6] == 0.0
+        for (dx, dy) in [(c.v[2], c.v[3]), (c.v[2], -c.v[3])] {
+            let (ex, ey) = (std.f64.abs(c.v[0].to_f64()) + dx.to_f64(), c.v[1].to_f64() + dy.to_f64())
+            assert std.f64.sqrt(ex * ex + ey * ey) < RADIUS - 6.0
+        }
+    }
+    a.point(140.0, -167.0)
+    assert button_under(140.0, -167.0) == Option.Some(Button.Close)
+    assert a.labels[L_HINT].text == "Close"
+}
+
+test "scrolling a frozen glass turns the page on one side" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 2, 9, 7))
+    run(mut a, 1.0)
+    a.freeze("14:02:07")
+    a.page(-50.0, true)
+    run(mut a, 0.5)
+    assert file_ids(a) == [107, 108, 109, 0, 0, 0]
+    assert server_ids(a) == [1, 2, 3, 4, 5]
+    a.page(50.0, true)
+    run(mut a, 0.5)
+    assert server_ids(a) == [6, 7, 0, 0, 0]
+    a.page(-50.0, true)
+    run(mut a, 0.5)
+    assert file_ids(a) == [101, 102, 103, 104, 105, 106]
+    assert a.new_files == 0
+}
+
+test "names, rates and paths are shortened as designed" {
+    assert short("Library Caches Privacy Service") == "Library Cach...ervice"
+    assert short("Twenty characters ok") == "Twenty characters ok"
+    assert [rate(10.0), rate(850.0), rate(4000.0), rate(1_200_000.0), rate(24_000_000.0)] == ["idle", "850 B/s", "4 KB/s", "1.2 MB/s", "24 MB/s"]
+    assert helper_name("Sample Helper (Renderer)", "Sample") == "Renderer"
+    assert helper_name("Sample", "Sample") == "Sample"
+    assert server_name(.Network("Amazon AWS"), "", false) == "Amazon AWS network"
+    assert publisher("Amazon CloudFront") == "Amazon"
+    let lines = path_lines(.Small, "/Users/someone/A folder with a long name/Another folder with a long name/And one more/note.txt", 226.0)
+    assert lines.len() == 2
+    for l in lines { assert width(.Small, l) <= 226.0 }
+    assert lines[0].starts_with("/Users/someone") && lines[1].ends_with("note.txt")
+}
+
+test "reduced motion shows links whole and draws no rings" {
+    let a = Anatomy.new(true)
+    a.open(.App { pid: 7, title: "Sample" })
+    a.take(sample(0.0, 3, 3, 3))
+    run(mut a, 0.32)
+    let f = Frame.new()
+    a.frame(mut f)
+    for l in f.links { assert l.v[12] == 1.0 }
+    for d in f.dots { assert d.v[13] == 0.0 }
+}

@@ -1,7 +1,87 @@
+/// What one frame is made of. The app turns it into draw calls and knows nothing of processes or files.
 namespace anatomy
 
 /// One instance for the graphics card. What the 16 numbers mean depends on the pipeline, see app/shader.blood.
 @derive(Copy) @repr(C) pub struct Inst { pub v: [f32; 16] }
 
-/// Everything to draw in one frame.
-pub struct Frame { pub links: Vec<Inst>, pub dots: Vec<Inst>, pub words: Vec<Inst>, pub icon: Vec<Inst> }
+/// Everything to draw in one frame, in drawing order. `plates` are cards, buttons and the freeze ring. `notes` is the
+/// text that lies on top of them.
+pub struct Frame { pub links: Vec<Inst>, pub dots: Vec<Inst>, pub icon: Vec<Inst>, pub words: Vec<Inst>, pub plates: Vec<Inst>, pub notes: Vec<Inst> }
+
+pub fn Frame.new() -> Frame {
+    Frame { links: Vec.with_capacity<Inst>(128), dots: Vec.with_capacity<Inst>(64), icon: Vec.with_capacity<Inst>(2), words: Vec.with_capacity<Inst>(64), plates: Vec.with_capacity<Inst>(16), notes: Vec.with_capacity<Inst>(32) }
+}
+
+pub fn Frame.clear(mut f: Frame) {
+    f.links.clear()
+    f.dots.clear()
+    f.icon.clear()
+    f.words.clear()
+    f.plates.clear()
+    f.notes.clear()
+}
+
+/// The four text styles of DESIGN.md.
+@derive(Copy, Eq) pub enum Face { Title, Strong, Body, Small }
+/// A string with its style. `rev` changes with the text, so the app knows when to draw it again.
+pub struct Text { pub face: Face, pub text: str, pub rev: u64 }
+/// Where a drawn string lies in the atlas, and its size in points.
+@derive(Copy) pub struct Glyphs { pub u0: f32, pub v0: f32, pub u1: f32, pub v1: f32, pub w: f32, pub h: f32 }
+
+/// Which entry of `Anatomy.labels` a word shows.
+pub fn Inst.label(i: Inst) -> u64 { i.v[4].to_u64() }
+
+/// Fills in what only the atlas knows: the size and place of the drawn text. A word comes with its offset from the
+/// anchor in 0 and 1, and in 2 the part of its width that lies left of the anchor.
+pub fn Inst.fit(mut i: Inst, g: Glyphs) {
+    i.v[0] = i.v[0] - i.v[2] * g.w
+    i.v[2] = g.w
+    i.v[3] = g.h
+    i.v[4] = g.u0
+    i.v[5] = g.v0
+    i.v[6] = g.u1
+    i.v[7] = g.v1
+}
+
+@derive(Copy) struct Rgb { r: f64, g: f64, b: f64 }
+/// Dims a colour. The shaders take brightness from the colour, so a link needs no alpha.
+fn Rgb.at(c: Rgb, k: f64) -> Rgb { Rgb { r: c.r * k, g: c.g * k, b: c.b * k } }
+
+const BONE: Rgb = Rgb { r: 0.502, g: 0.878, b: 1.0 }
+const PAPER: Rgb = Rgb { r: 0.659, g: 0.859, b: 0.929 }
+const VEIN: Rgb = Rgb { r: 1.0, g: 0.239, b: 0.169 }
+const SERVER: Rgb = Rgb { r: 1.0, g: 0.502, b: 0.380 }
+const COOL: Rgb = Rgb { r: 0.902, g: 0.980, b: 1.0 }
+const MUTED: Rgb = Rgb { r: 0.502, g: 0.741, b: 0.831 }
+const WARM: Rgb = Rgb { r: 1.0, g: 0.902, b: 0.859 }
+const SOFT: Rgb = Rgb { r: 0.980, g: 0.659, b: 0.580 }
+const HALO: Rgb = Rgb { r: 0.102, g: 0.322, b: 0.400 }
+const PLATE: Rgb = Rgb { r: 0.016, g: 0.035, b: 0.059 }
+const WHITE: Rgb = Rgb { r: 1.0, g: 1.0, b: 1.0 }
+
+/// A cubic from (x0, y0) to (x1, y1). `front` is how much of it is there, `sent` and `got` the brightness of its pulses.
+@derive(Copy) struct Curve { x0: f64, y0: f64, bx: f64, by: f64, cx: f64, cy: f64, x1: f64, y1: f64 }
+fn link(mut out: Vec<Inst>, k: Curve, c: Rgb, width: f64, front: f64, sent: f64, got: f64, seed: f64) {
+    if front <= 0.0 || c.b <= 0.004 { return }
+    out.push(Inst { v: [k.x0.to_f32(), k.y0.to_f32(), k.bx.to_f32(), k.by.to_f32(), k.cx.to_f32(), k.cy.to_f32(), k.x1.to_f32(), k.y1.to_f32(), c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), width.to_f32(), front.to_f32(), sent.to_f32(), got.to_f32(), seed.to_f32()] })
+}
+
+fn dot(mut out: Vec<Inst>, x: f64, y: f64, r: f64, c: Rgb, a: f64, glow: f64, ring: f64) {
+    if r <= 0.0 || a <= 0.0 { return }
+    out.push(Inst { v: [x.to_f32(), y.to_f32(), r.to_f32(), 0.0, 0.0, 0.0, 0.0, 0.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), glow.to_f32(), ring.to_f32(), 0.0, 0.0] })
+}
+
+/// `align` is the part of the text's width that lies left of the anchor: 0, 0.5 or 1. (`dx`, `dy`) leads from the anchor
+/// to the lower edge of the text.
+fn word(mut out: Vec<Inst>, slot: u64, x: f64, y: f64, dx: f64, dy: f64, align: f64, c: Rgb, a: f64) {
+    if a <= 0.01 { return }
+    out.push(Inst { v: [dx.to_f32(), dy.to_f32(), align.to_f32(), 0.0, slot.to_f32(), 0.0, 0.0, 0.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), x.to_f32(), y.to_f32(), 0.0, 0.0] })
+}
+
+/// Shapes that the plate shader knows.
+@derive(Copy, Eq) enum Shape { Card, Ring, Disc, Cross, Arrow }
+fn plate(mut out: Vec<Inst>, shape: Shape, x: f64, y: f64, half_w: f64, half_h: f64, radius: f64, line: f64, c: Rgb, a: f64) {
+    if a <= 0.0 { return }
+    let kind: f32 = match shape { .Card => 0.0, .Ring => 1.0, .Disc => 2.0, .Cross => 3.0, .Arrow => 4.0 }
+    out.push(Inst { v: [x.to_f32(), y.to_f32(), half_w.to_f32(), half_h.to_f32(), radius.to_f32(), line.to_f32(), kind, 0.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), 0.0, 0.0, 0.0, 0.0] })
+}

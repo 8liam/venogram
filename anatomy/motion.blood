@@ -1,0 +1,62 @@
+/// Springs, beats, easing and the bend of the glass. All pure: time comes in as an argument.
+namespace anatomy
+
+/// Radius of the glass in points.
+pub const RADIUS: f64 = 250.0
+/// The glass shows the window at `r * ZOOM * (1 - BEND * r^POWER)` for r from 0 to 1. The warp mesh and the shader use the same curve.
+pub const ZOOM: f64 = 0.95
+pub const BEND: f64 = 0.135
+pub const POWER: f64 = 6.0
+
+/// How fast the anatomy catches up with the glass, and how far it may trail.
+const DRIFT: f64 = 4.6
+const LEASH: f64 = 58.0
+
+pub fn clamp01(x: f64) -> f64 { std.num.max(0.0, std.num.min(1.0, x)) }
+/// Fast, then settling: how far something that started at `at` and lasts `len` has come.
+fn grow(t: f64, at: f64, len: f64) -> f64 { let k = 1.0 - clamp01((t - at) / len); 1.0 - k * k * k }
+/// Lands a little past 1 and settles, in 0.26.
+fn pop(t: f64, at: f64) -> f64 { if t < at { return 0.0 }; let k = clamp01((t - at) / 0.26) - 1.0; 1.0 + 2.6 * k * k * k + 1.6 * k * k }
+fn fade(t: f64, at: f64, len: f64) -> f64 { clamp01((t - at) / len) }
+/// A double beat, like a heart: strong, then soft. `phase` counts beats.
+fn beat(phase: f64) -> f64 { let f = phase - std.f64.floor(phase); std.num.max(std.f64.exp(-f * 11.0), if f > 0.20 { std.f64.exp(-(f - 0.20) * 9.0) * 0.55 } else { 0.0 }) }
+/// Beats a second and their strength, for a share of one core.
+fn beat_rate(cpu: f64) -> f64 { 0.55 + 2.1 * std.num.min(1.0, cpu) }
+fn beat_strength(cpu: f64) -> f64 { std.num.min(1.0, 2.2 * cpu) }
+/// Brightness of a pulse for bytes a second. No traffic, no pulse.
+fn pulse(rate: f64) -> f64 { if rate <= 0.0 { 0.0 } else { clamp01(std.f64.log10(1.0 + rate / 100.0) / 4.0) } }
+/// Radius of a process node for its memory.
+fn node_radius(memory: u64) -> f64 { 3.4 + 3.4 * clamp01(std.f64.log2(1.0 + memory.to_f64() / 67108864.0) / 5.0) }
+
+/// Opening size of the glass: a spring that passes 1 slightly and settles in about 0.35.
+pub fn opening(t: f64) -> f64 {
+    let (w, z): (f64, f64) = (17.0, 0.74)
+    let d = w * std.f64.sqrt(1.0 - z * z)
+    1.0 - std.f64.exp(-z * w * t) * (std.f64.cos(d * t) + z * w / d * std.f64.sin(d * t))
+}
+
+/// Where the glass shows a point that lies at (x, y) behind it: the inverse of the curve above, as in the shader.
+pub fn bend(x: f64, y: f64) -> (f64, f64) {
+    let l = std.f64.sqrt(x * x + y * y)
+    let s = l / RADIUS
+    if s < 0.0001 { return (x, y) }
+    let r = std.num.min(s / ZOOM, 0.98)
+    for _ in 0..4 {
+        let k = BEND * std.f64.pow(r, POWER)
+        r -= (r * ZOOM * (1.0 - k) - s) / std.num.max(ZOOM * (1.0 - (POWER + 1.0) * k), 0.12)
+        r = std.num.clamp(r, 0.0, 1.15)
+    }
+    (x * r * RADIUS / l, y * r * RADIUS / l)
+}
+
+/// A critically damped spring that follows the glass on a leash.
+@derive(Copy) struct Trail { x: f64, y: f64, vx: f64, vy: f64 }
+fn Trail.follow(mut s: Trail, gx: f64, gy: f64, dt: f64) {
+    s.vx += (DRIFT * DRIFT * (gx - s.x) - 2.0 * DRIFT * s.vx) * dt
+    s.vy += (DRIFT * DRIFT * (gy - s.y) - 2.0 * DRIFT * s.vy) * dt
+    s.x += s.vx * dt
+    s.y += s.vy * dt
+    let (dx, dy) = (s.x - gx, s.y - gy)
+    let far = std.f64.sqrt(dx * dx + dy * dy)
+    if far > LEASH { s.x = gx + dx / far * LEASH; s.y = gy + dy / far * LEASH }
+}

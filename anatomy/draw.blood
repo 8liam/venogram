@@ -1,0 +1,168 @@
+/// Instances for one frame. Coordinates are points from the centre of the glass, x to the right and y up.
+namespace anatomy
+
+const COLUMN: f64 = 178.0
+/// Files lie a little behind the window plane and servers a little in front, which gives depth while the glass moves.
+const FILE_DEPTH: f64 = 0.90
+const SERVER_DEPTH: f64 = 1.08
+const FILE_GAP: f64 = 10.0
+const SERVER_GAP: f64 = 11.0
+const SIDE_X: f64 = 108.0
+const SIDE_STEP: f64 = 13.0
+const FOOT_Y: f64 = -222.0
+/// Labels stay this far inside the glass.
+const MARGIN: f64 = 4.0
+const DIMMED: f64 = 0.35
+const FADE: f64 = 0.12
+
+fn file_x(y: f64) -> f64 { -0.62 * std.f64.sqrt(COLUMN * COLUMN - y * y) }
+fn server_x(y: f64) -> f64 { 0.496 * std.f64.sqrt(COLUMN * COLUMN - y * y) }
+/// Half the width of the glass at the height of a label whose farthest edge is `y` from the centre.
+fn half_width(y: f64) -> f64 { std.f64.sqrt(std.num.max(0.0, (RADIUS - MARGIN) * (RADIUS - MARGIN) - y * y)) }
+fn file_room(i: u64) -> f64 { let (x, y) = bend(file_x(FILE_ROWS[i]), FILE_ROWS[i]); x - FILE_GAP + half_width(std.f64.abs(y) + if y > 0.0 { 10.0 } else { 18.0 }) }
+fn server_room(i: u64) -> f64 { let (x, y) = bend(server_x(SERVER_ROWS[i]), SERVER_ROWS[i]); half_width(std.f64.abs(y) + if y > 0.0 { 10.5 } else { 17.5 }) - x - SERVER_GAP }
+
+/// How present an item is: its link, its node and its label.
+@derive(Copy) struct Presence { link: f64, node: f64, text: f64, age: f64 }
+fn Anatomy.presence(a: Anatomy, l: Life, grow_time: f64, node_after: f64, text_after: f64) -> Presence {
+    match l {
+        .Free => Presence { link: 0.0, node: 0.0, text: 0.0, age: -1.0 },
+        .Here(born) => {
+            if a.reduced { let k = fade(a.now, born, FADE); return Presence { link: if k > 0.0 { 1.0 } else { 0.0 }, node: k, text: k, age: -1.0 } }
+            Presence { link: grow(a.now, born, grow_time), node: fade(a.now, born + node_after, 0.14), text: fade(a.now, born + text_after, 0.16), age: a.now - born - node_after }
+        },
+        .Leaving(at) => {
+            let out = fade(a.now, at, FADE)
+            let k = clamp01((a.now - at) / RETREAT)
+            Presence { link: if a.reduced { 1.0 - out } else { 1.0 - k * k * k }, node: 1.0 - out, text: 1.0 - out, age: -1.0 }
+        },
+    }
+}
+
+/// Fills `f` with this moment.
+pub fn Anatomy.frame(a: Anatomy, mut f: Frame) {
+    f.clear()
+    let keep = match a.exit { .Staying => 1.0, .Swapping(at) => 1.0 - clamp01((a.now - at) / SWAP_TIME), .Closing(at) => 1.0 - clamp01((a.now - at) / CLOSE_TIME) }
+    if a.subject is .App { .. } {
+        let (ox, oy) = (a.trail.x - a.gx, a.trail.y - a.gy)
+        a.draw_files(mut f, ox, oy, keep)
+        a.draw_procs(mut f, ox, oy, keep)
+        a.draw_servers(mut f, ox, oy, keep)
+        a.draw_heart(mut f, ox, oy, keep)
+        a.draw_side(mut f, ox, oy, keep)
+    } else {
+        word(mut f.words, L_MIDDLE, 0.0, 0.0, 0.0, -5.0, 0.5, MUTED, fade(a.now, 0.10, 0.16) * keep)
+    }
+    if !a.labels[L_FOOT].text.is_empty() { word(mut f.words, L_FOOT, 0.0, 0.0, 0.0, FOOT_Y, 0.5, MUTED, 0.9 * fade(a.now, 0.30, 0.20) * keep) }
+    a.draw_frozen(mut f, keep)
+}
+
+/// 1 for what belongs to the item under the pointer, less for the rest.
+fn Anatomy.lit(a: Anatomy, related: bool) -> f64 { if related { 1.0 } else { 1.0 - (1.0 - DIMMED) * a.focus } }
+fn Anatomy.lit_proc(a: Anatomy, i: u64) -> f64 {
+    a.lit(match a.spot {
+        .Some(.Proc(k)) => k == i || k == 0 || a.nodes[i].parent == k && i != 0 || a.nodes[k].parent == i,
+        .Some(.File(k)) => a.leaves[k].seat == i,
+        .Some(.Server(k)) => a.veins[k].seat == i,
+        .None => true,
+    })
+}
+fn Anatomy.lit_file(a: Anatomy, i: u64) -> f64 { a.lit(match a.spot { .Some(.Proc(k)) => k == 0 || a.leaves[i].seat == k, .Some(.File(k)) => k == i, .Some(.Server(_)) => false, .None => true }) }
+fn Anatomy.lit_server(a: Anatomy, i: u64) -> f64 { a.lit(match a.spot { .Some(.Proc(k)) => k == 0 || a.veins[i].seat == k, .Some(.Server(k)) => k == i, .Some(.File(_)) => false, .None => true }) }
+
+/// Where process `i` is, before the drift.
+fn place_of(i: u64) -> (f64, f64) { if i == 0 { (0.0, HEART_Y) } else { let p = PROC_PLACES[i - 1]; (p.0, p.1) } }
+
+fn Anatomy.draw_files(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+    for i in 0..a.leaves.len() {
+        let l = a.leaves[i]
+        let p = a.presence(l.life, 0.30, 0.22, 0.22)
+        if p.link <= 0.0 { continue }
+        let lit = a.lit_file(i)
+        let y = oy * FILE_DEPTH + FILE_ROWS[i]
+        let x = ox * FILE_DEPTH + file_x(FILE_ROWS[i])
+        let (sx, sy) = place_of(l.seat)
+        let (px, py) = (ox + sx, oy + sy)
+        let reach = std.num.clamp((px - x) * 0.55, 12.0, 52.0)
+        let flash = if p.age > 0.0 { std.f64.exp(-p.age * 1.5) } else { 0.0 }
+        let shade = if a.reduced { p.node } else { 1.0 }
+        link(mut f.links, Curve { x0: px, y0: py, bx: px - reach, by: py, cx: x + reach, cy: y, x1: x, y1: y }, PAPER.at(lit * shade), 0.55, p.link * keep, flash * 0.9, 0.0, i.to_f64() * 0.37)
+        let ring = if p.age > 0.0 && p.age < 0.7 { p.age / 0.7 } else { 0.0 }
+        dot(mut f.dots, x, y, 2.4 + flash * 1.6, if flash > 0.4 { WHITE } else { PAPER }, p.node * keep * lit, 0.12 + flash * 1.6, ring)
+        word(mut f.words, L_FILE + i, x, y, -FILE_GAP, -5.0, 1.0, COOL, p.text * keep * lit * (0.80 + 0.20 * flash))
+        word(mut f.words, L_FOLDER + i, x, y, -FILE_GAP, -18.0, 1.0, MUTED, p.text * keep * lit * 0.95)
+    }
+}
+
+fn Anatomy.draw_procs(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+    for i in 1..a.nodes.len() {
+        let n = a.nodes[i]
+        let p = a.presence(n.life, 0.20, 0.14, 0.24)
+        if p.link <= 0.0 { continue }
+        let lit = a.lit_proc(i)
+        let (sx, sy) = place_of(n.parent)
+        let (qx, qy) = place_of(i)
+        let (x0, y0, x, y) = (ox + sx, oy + sy, ox + qx, oy + qy)
+        let m = (y0 + y) * 0.5
+        let shade = if a.reduced { p.node } else { 1.0 }
+        link(mut f.links, Curve { x0, y0, bx: x0, by: m, cx: x, cy: m, x1: x, y1: y }, BONE.at(lit * shade), 1.05, p.link * keep, std.num.min(1.0, n.cpu) * 0.8, 0.0, i.to_f64() * 0.21)
+        let b = beat(n.beat) * beat_strength(n.cpu)
+        let size = match n.life { .Here(born) => if a.reduced { 1.0 } else { pop(a.now, born + 0.14) }, _ => p.node }
+        let ring = if n.cpu > 0.05 && !a.reduced { std.num.max(0.001, n.beat - std.f64.floor(n.beat)) } else { 0.0 }
+        dot(mut f.dots, x, y, n.r * size * (if a.reduced { 1.0 } else { keep * (1.0 + 0.18 * b) }), BONE, clamp01(size) * keep * lit * (if a.reduced { p.node } else { 1.0 }), 0.10 + b, ring)
+        word(mut f.words, L_PROC + i - 1, x, y, 0.0, -n.r - 19.0, 0.5, COOL, p.text * keep * lit * 0.92)
+    }
+}
+
+fn Anatomy.draw_servers(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+    for i in 0..a.veins.len() {
+        let v = a.veins[i]
+        let p = a.presence(v.life, 0.46, 0.34, 0.34)
+        if p.link <= 0.0 { continue }
+        let lit = a.lit_server(i)
+        let y = oy * SERVER_DEPTH + SERVER_ROWS[i]
+        let x = ox * SERVER_DEPTH + server_x(SERVER_ROWS[i])
+        let (sx, sy) = place_of(v.seat)
+        let (px, py) = (ox + sx, oy + sy)
+        // Control points stay within the span, or a short vein folds back on itself.
+        let reach = std.num.clamp((x - px) * 0.55, 12.0, 46.0)
+        let shade = if a.reduced { p.node } else { 1.0 }
+        for k in 0..v.strands {
+            let j = k.to_f64() - (v.strands - 1).to_f64() * 0.5
+            let c = Curve { x0: px, y0: py, bx: px + reach * (1.0 + j * 0.2), by: py + j * reach * 0.34, cx: x - reach * (1.0 - j * 0.12), cy: y - j * reach * 0.28, x1: x, y1: y }
+            link(mut f.links, c, VEIN.at(lit * shade), if k == 0 { 1.55 } else { 0.85 }, p.link * keep, v.sent, v.got, i.to_f64() * 0.29 + k.to_f64() * 0.41)
+        }
+        let flash = if p.age > 0.0 { std.f64.exp(-p.age * 2.2) } else { 0.0 }
+        let busy = 0.5 * (v.sent + v.got) * (0.6 + 0.4 * std.f64.sin(a.beatclock * 5.0 + i.to_f64()))
+        let ring = if p.age > 0.0 && p.age < 0.7 { p.age / 0.7 } else { 0.0 }
+        dot(mut f.dots, x, y, 3.6 + flash * 1.4, SERVER, p.node * keep * lit, 0.35 + flash * 1.2 + busy, ring)
+        word(mut f.words, L_SERVER + i, x, y, SERVER_GAP, -4.5, 0.0, WARM, p.text * keep * lit)
+        word(mut f.words, L_DETAIL + i, x, y, SERVER_GAP, -17.5, 0.0, SOFT, p.text * keep * lit)
+    }
+}
+
+fn Anatomy.draw_heart(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+    let n = a.nodes[0]
+    let k = if a.reduced { 1.0 } else { pop(a.now, 0.04) * keep }
+    let show = if a.reduced { fade(a.now, 0.0, FADE) * keep } else { clamp01(k) }
+    let lit = a.lit_proc(0)
+    let (x, y) = (ox, oy + HEART_Y)
+    let b = beat(n.beat) * beat_strength(n.cpu)
+    let size = if a.reduced { 1.0 } else { k * (1.0 + 0.05 * b) }
+    let ring = if n.cpu > 0.05 && !a.reduced { std.num.max(0.001, n.beat - std.f64.floor(n.beat)) } else { 0.0 }
+    dot(mut f.dots, x, y, 27.0 * k, HALO, 0.9 * show * lit, 0.25 + b * 0.8, ring)
+    if show > 0.01 { f.icon.push(Inst { v: [x.to_f32(), y.to_f32(), (29.0 * size).to_f32(), (show * lit).to_f32(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, b.to_f32(), 0.0, 0.0, 0.0] }) }
+    let text = (if a.reduced { fade(a.now, 0.0, FADE) } else { fade(a.now, 0.18, 0.16) }) * keep * lit
+    word(mut f.words, L_TITLE, x, y, 0.0, -50.0, 0.5, COOL, text)
+    if !a.labels[L_STATS].text.is_empty() { word(mut f.words, L_STATS, x, y, 0.0, -66.0, 0.5, MUTED, text) }
+    for i in 0..2 { if !a.labels[L_MORE + i].text.is_empty() { word(mut f.words, L_MORE + i, x, y, 0.0, -81.0 - 14.0 * i.to_f64(), 0.5, MUTED, text) } }
+}
+
+/// The message in the right column, in the first place that no server has taken.
+fn Anatomy.draw_side(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+    if a.labels[L_SIDE].text.is_empty() { return }
+    let place: u64 = 0
+    while place < a.veins.len() - 1 && !a.veins[place].life.is_free() { place += 1 }
+    let y = oy * SERVER_DEPTH + SERVER_ROWS[place] + 6.0
+    for i in 0..3 { if !a.labels[L_SIDE + i].text.is_empty() { word(mut f.words, L_SIDE + i, ox * SERVER_DEPTH + SIDE_X, y, 0.0, -SIDE_STEP * i.to_f64(), 0.0, MUTED, 0.9 * fade(a.now, 0.4, 0.16) * keep) } }
+}

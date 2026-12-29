@@ -57,7 +57,7 @@ Behind each label is a soft dark patch, alpha 0.58, with no visible edge. Names 
 Fixed places, filled in order of rank. An item keeps its place until it leaves.
 
 - Heart: the app icon, 58 wide, at (0, 4). It is shown half as film and half in its own colours. Name centred 50 below the heart's centre, CPU and memory 66 below. Both numbers are totals for the whole tree: `CPU 22%  312 MB`. CPU is a share of one core and can pass 100.
-- Processes, by CPU: (26, 74), (22, -98), (-28, 117), (-26, -140), (14, 160), (14, -182). Name centred below the node, its box 19 plus the radius lower. Radius is 3.4 plus up to 3.4 for memory: `3.4 + 3.4 * clamp(log2(1 + memory / 64 MB) / 5, 0, 1)`.
+- Processes, by CPU: (26, 74), (22, -98), (-28, 117), (-26, -140), (14, 160), (36, -165). Name centred below the node, its box 19 plus the radius lower. Radius is 3.4 plus up to 3.4 for memory: `3.4 + 3.4 * clamp(log2(1 + memory / 64 MB) / 5, 0, 1)`.
 - Files, newest first: y of 34, -14, 82, -62, 128, -112. x is `-0.62 * sqrt(178^2 - y^2)`. Name and folder are right aligned and end 10 to the left of the node.
 - Servers, by rate and then by number of connections: y of -6, -58, 46, -110, 100. x is `0.496 * sqrt(178^2 - y^2)`. Name and detail are left aligned and start 11 to the right.
 - What does not fit is counted in Small, muted text at the foot of the glass: `+4 processes  +31 files  +2 servers`, centred, with its box 222 below the heart. This is the foot line. Leave out any part that is zero.

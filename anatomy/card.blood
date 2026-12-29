@@ -1,0 +1,200 @@
+/// The frozen glass: its ring, its two buttons, and the card for the item under the pointer.
+namespace anatomy
+
+const CARD_WIDTH: f64 = 250.0
+const CARD_PADDING: f64 = 12.0
+const CARD_RADIUS: f64 = 10.0
+const CARD_LINE: f64 = 14.0
+const CARD_HEAD: f64 = 17.0
+const CARD_GAP: f64 = 16.0
+const CARD_ROOM: f64 = CARD_WIDTH - 2.0 * CARD_PADDING
+const BUTTON_X: f64 = 140.0
+const BUTTON_Y: f64 = -167.0
+const BUTTON_RADIUS: f64 = 14.0
+const RING_INSET: f64 = 5.0
+
+fn Button.x(b: Button) -> f64 { match b { .Save => -BUTTON_X, .Close => BUTTON_X } }
+
+/// Every line of the card for `s`. The first is the name.
+fn Anatomy.card_text(a: Anatomy, s: Spot) -> Vec<str> {
+    match s {
+        .Proc(i) => {
+            for p in a.snap.procs { if p.id == a.nodes[i].id { return process_card(p, if i == 0 { a.snap_title() } else { p.name.clone() }) } }
+            []
+        },
+        .File(i) => {
+            for f in a.snap.files { if f.id == a.leaves[i].id { return file_card(f, a.owner_name(f.owner)) } }
+            []
+        },
+        .Server(i) => {
+            for v in a.snap.servers { if v.id == a.veins[i].id { return server_card(v, a.owner_name(v.owner)) } }
+            []
+        },
+    }
+}
+
+fn Anatomy.owner_name(a: Anatomy, id: u64) -> str {
+    for p in a.snap.procs { if p.id == id { return helper_name(p.name, a.snap_title()) } }
+    "another process"
+}
+
+fn heading(s: str) -> str { fitted_whole(.Strong, s, CARD_ROOM) }
+/// Cuts the middle only when the text does not fit.
+fn fitted_whole(f: Face, s: str, room: f64) -> str {
+    let n = length(s)
+    let keep = n
+    while keep > 4 {
+        let t = cut_middle(s, keep - keep / 3, keep / 3)
+        if width(f, t) <= room { return t }
+        keep -= 1
+    }
+    s.clone()
+}
+
+pub fn process_card(p: model.Proc, name: str) -> Vec<str> {
+    let out: Vec<str> = [heading(name), "Pid ${p.pid}"]
+    if p.readable { out.push("CPU ${percent(p.cpu)}  ${memory(p.memory)}") } else { for l in wrap(.Small, SAY_SYSTEM_MORE, CARD_ROOM) { out.push(l.clone()) } }
+    match p.link { .Root => (), .Child => out.push("Started by this app"), .Responsible => out.push("Working for this app, according to macOS") }
+    if !p.path.is_empty() { for l in path_lines(.Small, p.path, CARD_ROOM) { out.push(l.clone()) } }
+    out
+}
+
+pub fn file_card(f: model.File, owner: str) -> Vec<str> {
+    let out: Vec<str> = [heading(f.name)]
+    for l in path_lines(.Small, f.path, CARD_ROOM) { out.push(l.clone()) }
+    out.push(fitted_whole(.Small, "Open in $owner", CARD_ROOM))
+    out
+}
+
+pub fn server_card(v: model.Server, owner: str) -> Vec<str> {
+    let title = match v.label { .ThisMac(peer) => if peer.is_empty() { "This Mac" } else { "This Mac, $peer" }, _ => server_name(v.label, v.address, false) }
+    let out: Vec<str> = [heading(title), fitted_whole(.Small, "${v.address}, port ${v.port}, ${v.proto}", CARD_ROOM)]
+    out.push(fitted_whole(.Small, "${v.count} ${if v.count == 1 { "connection" } else { "connections" }} from $owner", CARD_ROOM))
+    if v.sent >= 0.0 && v.got >= 0.0 { out.push("In ${rate(v.got)}, out ${rate(v.sent)}") }
+    if v.label is .Network(who) { for l in wrap(.Small, "This address is in a range ${publisher(who)} publishes. Venogram cannot see which service it is.", CARD_ROOM) { out.push(l.clone()) } }
+    for l in wrap(.Small, SAY_WHERE, CARD_ROOM) { out.push(l.clone()) }
+    out
+}
+
+/// The company behind a range label.
+fn publisher(label: str) -> str {
+    if label == "Linode (Akamai)" { return "Akamai" }
+    for who in ["Amazon", "Google", "Microsoft", "Oracle"] { if label.starts_with(who) { return who.clone() } }
+    label.clone()
+}
+
+/// Where item `s` is in the glass, with the drift and the bend.
+fn Anatomy.spot_at(a: Anatomy, s: Spot) -> (f64, f64) {
+    let (ox, oy) = (a.trail.x - a.gx, a.trail.y - a.gy)
+    match s {
+        .Proc(i) => { let (x, y) = place_of(i); bend(ox + x, oy + y) },
+        .File(i) => bend(ox * FILE_DEPTH + file_x(FILE_ROWS[i]), oy * FILE_DEPTH + FILE_ROWS[i]),
+        .Server(i) => bend(ox * SERVER_DEPTH + server_x(SERVER_ROWS[i]), oy * SERVER_DEPTH + SERVER_ROWS[i]),
+    }
+}
+
+/// The item whose node or label is under (`x`, `y`). The nearest node wins.
+fn Anatomy.spot_under(a: Anatomy, x: f64, y: f64) -> Option<Spot> {
+    let best: Option<Spot> = .None
+    let near: f64 = 0.0
+    for i in 0..a.nodes.len() + a.leaves.len() + a.veins.len() {
+        let j = if i < 7 { i } else if i < 13 { i - 7 } else { i - 13 }
+        let s: Spot = if i < 7 { .Proc(j) } else if i < 13 { .File(j) } else { .Server(j) }
+        let here = match s { .Proc(k) => a.nodes[k].life.is_here(), .File(k) => a.leaves[k].life.is_here(), .Server(k) => a.veins[k].life.is_here() }
+        if !here { continue }
+        let (sx, sy) = a.spot_at(s)
+        let (dx, dy) = (x - sx, y - sy)
+        let inside = match s {
+            .Proc(k) => if k == 0 { std.f64.abs(dx) < 60.0 && dy < 32.0 && dy > -68.0 } else { dy < 11.0 && dy > -28.0 && std.f64.abs(dx) < std.num.max(11.0, width(.Body, a.labels[L_PROC + k - 1].text) * 0.5) },
+            .File(k) => std.f64.abs(dy + 3.0) < 16.0 && dx < 10.0 && dx > -FILE_GAP - std.num.max(width(.Strong, a.labels[L_FILE + k].text), width(.Small, a.labels[L_FOLDER + k].text)),
+            .Server(k) => std.f64.abs(dy + 3.0) < 16.0 && dx > -10.0 && dx < SERVER_GAP + std.num.max(width(.Strong, a.labels[L_SERVER + k].text), width(.Small, a.labels[L_DETAIL + k].text)),
+        }
+        let d = dx * dx + dy * dy
+        if inside && (best.is_none() || d < near) { best = .Some(s); near = d }
+    }
+    best
+}
+
+/// Tells a frozen glass where the pointer is, in points from its centre.
+pub fn Anatomy.point(mut a: Anatomy, x: f64, y: f64) {
+    if a.frozen.is_none() { return }
+    let b = button_under(x, y)
+    if b != a.button {
+        a.button = b
+        a.set(L_HINT, match b { .Some(.Save) => "Save clip", .Some(.Close) => "Close", .None => "" })
+    }
+    let s = if b.is_some() { Option<Spot>.None } else { a.spot_under(x, y) }
+    if s != a.pointed { a.pointed = s; a.resting = 0.0 }
+}
+
+fn Anatomy.write_card(mut a: Anatomy) {
+    let lines = match a.spot { .Some(k) => a.card_text(k), .None => [] }
+    a.card = std.num.min(lines.len(), CARD_LINES)
+    for i in 0..a.card { a.set(L_CARD + i, lines[i].clone()) }
+}
+
+/// The button at a place in the glass.
+pub fn button_under(x: f64, y: f64) -> Option<Button> {
+    for b in [Button.Save, Button.Close] {
+        let (dx, dy) = (x - b.x(), y - BUTTON_Y)
+        if dx * dx + dy * dy <= BUTTON_RADIUS * BUTTON_RADIUS { return .Some(b) }
+    }
+    .None
+}
+
+/// Turns the page of the side the pointer is on. Past the last page comes the first.
+pub fn Anatomy.page(mut a: Anatomy, x: f64, forward: bool) {
+    if a.frozen.is_none() { return }
+    let files = x < 0.0
+    let total: u64 = 0
+    if files { for f in a.snap.files { if !f.quiet { total += 1 } } } else { total = a.snap.servers.len() }
+    let size = if files { a.leaves.len() } else { a.veins.len() }
+    let pages = (total + size - 1) / size
+    if pages < 2 { return }
+    let at = if files { a.file_page } else { a.server_page }
+    at = if forward { (at + 1) % pages } else { (at + pages - 1) % pages }
+    if files {
+        a.file_page = at
+        for i in 0..size { if a.leaves[i].life.is_here() { a.leaves[i].life = .Leaving(a.now) } }
+    } else {
+        a.server_page = at
+        for i in 0..size { if a.veins[i].life.is_here() { a.veins[i].life = .Leaving(a.now) } }
+    }
+    a.pointed = .None
+}
+
+fn Anatomy.draw_frozen(a: Anatomy, mut f: Frame, keep: f64) {
+    let .Some(at) = a.frozen else { return }
+    let k = clamp01((a.now - at) / 0.15) * keep
+    plate(mut f.plates, .Ring, 0.0, 0.0, RADIUS - RING_INSET, RADIUS - RING_INSET, RADIUS - RING_INSET, 1.5, WHITE, 0.85 * k)
+    for b in [Button.Save, Button.Close] {
+        let on = a.button == Option.Some(b)
+        plate(mut f.plates, .Disc, b.x(), BUTTON_Y, BUTTON_RADIUS, BUTTON_RADIUS, BUTTON_RADIUS, 1.0, if on { BONE } else { MUTED }, k * if on { 1.0 } else { 0.8 })
+        plate(mut f.plates, if b == Button.Save { .Arrow } else { .Cross }, b.x(), BUTTON_Y, 5.0, 5.0, 0.0, 1.6, if on { WHITE } else { COOL }, k)
+        if on { word(mut f.notes, L_HINT, 0.0, 0.0, b.x(), BUTTON_Y + BUTTON_RADIUS + 5.0, 0.5, COOL, k) }
+    }
+    let .Some(s) = a.spot else { return }
+    if a.focus <= 0.0 || a.card == 0 { return }
+    let h = CARD_PADDING * 2.0 + CARD_HEAD + CARD_LINE * (a.card - 1).to_f64()
+    let (x, y) = a.card_place(s, h)
+    let show = a.focus * keep
+    plate(mut f.plates, .Card, x, y, CARD_WIDTH * 0.5, h * 0.5, CARD_RADIUS, 1.0, BONE, show)
+    let (left, top) = (x - CARD_WIDTH * 0.5 + CARD_PADDING, y + h * 0.5 - CARD_PADDING)
+    for i in 0..a.card { word(mut f.notes, L_CARD + i, 0.0, 0.0, left, top - CARD_HEAD - CARD_LINE * i.to_f64() + 2.0, 0.0, if i == 0 { COOL } else { MUTED }, show) }
+}
+
+/// The centre of the card: beside its item, towards the middle, and all of it inside the glass.
+fn Anatomy.card_place(a: Anatomy, s: Spot, h: f64) -> (f64, f64) {
+    let (x, y) = a.spot_at(s)
+    let reach = RADIUS - RING_INSET - 9.0
+    let (cx, cy) = match s {
+        .File(_) => (x + CARD_GAP + CARD_WIDTH * 0.5, y),
+        .Server(_) => (x - CARD_GAP - CARD_WIDTH * 0.5, y),
+        .Proc(_) => (x, if y > 0.0 { y - 34.0 - h * 0.5 } else { y + 18.0 + h * 0.5 }),
+    }
+    let high = std.f64.sqrt(reach * reach - CARD_WIDTH * CARD_WIDTH * 0.25) - h * 0.5
+    cy = std.num.clamp(cy, -high, high)
+    let edge = std.f64.abs(cy) + h * 0.5
+    let wide = std.num.max(0.0, std.f64.sqrt(std.num.max(0.0, reach * reach - edge * edge)) - CARD_WIDTH * 0.5)
+    (std.num.clamp(cx, -wide, wide), cy)
+}

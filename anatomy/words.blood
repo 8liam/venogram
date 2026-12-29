@@ -1,0 +1,165 @@
+/// Shortening names, rates and sizes, and every fixed text in the glass.
+namespace anatomy
+
+/// Widths of the printable ASCII characters in SF Pro at 12.5 points, in thousandths of the size. Other sizes differ by
+/// less than 6 percent. Layout needs a width before the text is drawn, and this package may not ask the system.
+const ADVANCE: [u16; 95] = [263, 337, 532, 653, 653, 992, 729, 326, 409, 409, 477, 653, 326, 477, 326, 321, 653, 653, 653, 653, 653, 653, 653, 653, 653, 653, 326, 326, 653, 653, 653, 538, 921, 708, 677, 729, 737, 609, 585, 752, 765, 297, 575, 688, 582, 892, 756, 778, 657, 778, 676, 658, 648, 749, 701, 991, 708, 686, 668, 409, 321, 409, 653, 608, 497, 573, 635, 574, 635, 587, 388, 629, 613, 269, 269, 577, 277, 906, 608, 606, 631, 631, 412, 548, 392, 608, 565, 818, 557, 574, 553, 409, 282, 409, 653]
+/// Most characters outside ASCII are no wider than this, and Chinese, Japanese and Korean ones are exactly this wide.
+const WIDEST: f64 = 1.0
+
+const NAME_LIMIT: u64 = 20
+const NAME_HEAD: u64 = 12
+const NAME_TAIL: u64 = 6
+const DOTS: str = "..."
+
+pub fn Face.size(f: Face) -> f64 { match f { .Title => 17.0, .Strong => 12.5, .Body => 12.0, .Small => 10.5 } }
+/// Height of a line of text, ascent and descent.
+pub fn Face.height(f: Face) -> f64 { match f { .Title => 20.3, .Strong => 14.9, .Body => 14.3, .Small => 12.5 } }
+
+/// A close estimate of the width of `s` in points.
+pub fn width(f: Face, s: str) -> f64 {
+    let w: f64 = 0.0
+    for c in s.chars() { w += if c >= 32 && c < 127 { ADVANCE[(c - 32).to_u64()].to_f64() / 1000.0 } else { WIDEST } }
+    w * f.size() * 1.01
+}
+
+fn length(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+/// Byte offset of character `n`.
+fn offset(s: str, n: u64) -> u64 {
+    let at: u64 = 0
+    for _ in 0..n { if at < s.len() { at += 1; while at < s.len() && !s.is_char_boundary(at) { at += 1 } } }
+    at
+}
+
+fn cut_middle(s: str, head: u64, tail: u64) -> str {
+    let n = length(s)
+    if head + tail >= n { return s.clone() }
+    let out = s[0..offset(s, head)].clone()
+    out.push(DOTS)
+    out.push(s[offset(s, n - tail)..])
+    out
+}
+
+/// Names longer than 20 characters lose their middle.
+pub fn short(s: str) -> str { if length(s) <= NAME_LIMIT { s.clone() } else { cut_middle(s, NAME_HEAD, NAME_TAIL) } }
+
+/// Shortens a name, and then further until it is no wider than `room` points.
+pub fn fitted(f: Face, s: str, room: f64) -> str {
+    let out = short(s)
+    let n = length(s)
+    let (head, tail) = if n <= NAME_LIMIT { (n - n / 3, n / 3) } else { (NAME_HEAD, NAME_TAIL) }
+    while width(f, out) > room && head > 1 {
+        if tail > 2 && tail * 2 >= head { tail -= 1 } else { head -= 1 }
+        out = cut_middle(s, head, tail)
+    }
+    out
+}
+
+/// What to call a helper beside its app: "Sample Editor Helper (Renderer)" is "Renderer" there. The card has the full name.
+pub fn helper_name(name: str, app: str) -> str {
+    let s = name.clone()
+    if name.starts_with(app) && name.len() > app.len() + 1 && name.byte(app.len()) == ' ' { s = name[app.len() + 1..].clone() }
+    if s.starts_with("com.apple.") { s = s[10..].clone() }
+    let open = s.find(" (") ?? s.len()
+    if s.ends_with(")") && s[0..open].ends_with("Helper") { return s[open + 2..s.len() - 1].clone() }
+    s
+}
+
+/// At most three digits: `850 B/s`, `4 KB/s`, `1.2 MB/s`. Under 50 bytes a second it is `idle`.
+pub fn rate(bytes: f64) -> str {
+    if bytes < 50.0 { return "idle" }
+    if bytes < 999.5 { return "${whole(bytes)} B/s" }
+    if bytes < 999_500.0 { return "${whole(bytes / 1000.0)} KB/s" }
+    if bytes < 999_500_000.0 { return "${scaled(bytes / 1_000_000.0)} MB/s" }
+    "${scaled(bytes / 1_000_000_000.0)} GB/s"
+}
+fn whole(x: f64) -> u64 { std.f64.round(x).to_u64() }
+fn scaled(x: f64) -> str { if x >= 9.95 { return "${whole(x)}" }; let t = whole(x * 10.0); "${t / 10}.${t % 10}" }
+
+/// Memory the way Activity Monitor counts it, in units of 1024.
+pub fn memory(bytes: u64) -> str {
+    let mb = bytes.to_f64() / 1048576.0
+    if mb < 1023.5 { "${whole(mb)} MB" } else { "${scaled(mb / 1024.0)} GB" }
+}
+pub fn percent(cpu: f64) -> str { "${whole(cpu * 100.0)}%" }
+
+/// `+4 processes  +31 files  +2 servers`, without the parts that are zero.
+pub fn counts(procs: u64, files: u64, servers: u64) -> str {
+    let out = ""
+    count(mut out, procs, "process", "processes")
+    count(mut out, files, "file", "files")
+    count(mut out, servers, "server", "servers")
+    out
+}
+fn count(mut out: str, n: u64, one: str, many: str) {
+    if n == 0 { return }
+    if !out.is_empty() { out.push("  ") }
+    out.push("+$n ${if n == 1 { one } else { many }}")
+}
+
+/// The full name of a server for the card, and the short one for the glass, never without the word "network".
+pub fn server_name(l: model.Label, address: str, in_glass: bool) -> str {
+    match l {
+        .ThisMac(_) => "This Mac",
+        .YourNetwork => "Your network",
+        .Overlay => if in_glass { "Overlay or carrier" } else { "Private overlay or carrier network" },
+        .Network(who) => {
+            let name = if !in_glass { who.clone() } else if who == "Microsoft Azure" { "Azure" } else if who == "Amazon CloudFront" { "CloudFront" } else if who == "Linode (Akamai)" { "Linode" } else { who.clone() }
+            "$name network"
+        },
+        .Bare => address.clone(),
+    }
+}
+
+/// The second line of a server: who or where, then the rate. A rate that is not known yet is left out.
+pub fn server_detail(s: model.Server, room: f64) -> str {
+    let speed = if s.sent < 0.0 || s.got < 0.0 { "" } else { "  ${rate(s.sent + s.got)}" }
+    let where = match s.label {
+        .Bare => "port ${s.port}",
+        .ThisMac(peer) => if peer.is_empty() { "port ${s.port}" } else { peer.clone() },
+        _ => s.address.clone(),
+    }
+    "${fitted(.Small, where, room - width(.Small, speed))}$speed"
+}
+
+/// Breaks text into lines no wider than `room`, at spaces where it can.
+pub fn wrap(f: Face, s: str, room: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    let line = ""
+    for w in s.split(" ") {
+        let longer = if line.is_empty() { w.clone() } else { "$line $w" }
+        if !line.is_empty() && width(f, longer) > room { out.push(move line); line = w.clone() } else { line = move longer }
+    }
+    if !line.is_empty() { out.push(move line) }
+    out
+}
+
+/// A path on at most two lines. When it is longer, its middle is cut.
+pub fn path_lines(f: Face, path: str, room: f64) -> Vec<str> {
+    let n = length(path)
+    let keep = n
+    while keep > 8 {
+        let s = cut_middle(path, keep / 2, keep - keep / 2)
+        if width(f, s) <= room { return [s] }
+        let first = length(s)
+        while first > 1 && width(f, s[0..offset(s, first)].clone()) > room { first -= 1 }
+        let at = offset(s, first)
+        if width(f, s[at..].clone()) <= room { return [s[0..at].clone(), s[at..].clone()] }
+        keep -= 1
+    }
+    [path.clone()]
+}
+
+pub const SAY_NOTHING_HERE: str = "Move over a window"
+pub const SAY_SYSTEM: str = "Owned by the system."
+pub const SAY_SYSTEM_MORE: str = "macOS does not share its CPU, memory or files."
+pub const SAY_QUIT: str = "This app has quit"
+pub const SAY_NO_CONNECTIONS: str = "No open connections seen"
+pub const SAY_FLOWS_LIMITED: str = "Some connections cannot be seen on this version of macOS"
+pub const SAY_HELPERS: str = "Some helpers belong to another app"
+pub const SAY_WHERE: str = "Shows where it connects, not what it sends."
