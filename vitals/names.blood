@@ -1,0 +1,89 @@
+/// Address to label, from local facts and the bundled table of published ranges. Looks nothing up.
+namespace vitals
+
+@derive(Copy) struct Range { bits: u32, start: Addr, name: u32 }
+
+/// The bundled table. `made` is the date on its first line.
+pub struct Ranges { v4: Vec<Range>, v6: Vec<Range>, names: Vec<str>, pub made: str }
+
+fn mask(a: Addr, bits: u32) -> Addr {
+    let b = bits.to_u64()
+    if a.v4 { return Addr { v4: true, hi: 0, lo: if b == 0 { 0 } else { (a.lo >> (32 - b)) << (32 - b) } } }
+    Addr {
+        v4: false
+        hi: if b >= 64 { a.hi } else if b == 0 { 0 } else { (a.hi >> (64 - b)) << (64 - b) }
+        lo: if b >= 128 { a.lo } else if b <= 64 { 0 } else { (a.lo >> (128 - b)) << (128 - b) }
+    }
+}
+
+/// Longer prefixes first, then by address.
+fn order(a: Range, b: Range) -> std.Ordering {
+    if a.bits != b.bits { return b.bits.cmp(a.bits) }
+    if a.start.hi != b.start.hi { return a.start.hi.cmp(b.start.hi) }
+    a.start.lo.cmp(b.start.lo)
+}
+
+/// Reads rows of `cidr<TAB>label`. Lines starting with `#` are comments, and the first may be `# made DATE`.
+pub fn Ranges.parse(table: str) -> Ranges {
+    let r = Ranges { v4: [], v6: [], names: [], made: "" }
+    let at: u64 = 0
+    while at < table.len() {
+        let end = table.find_from("\n", at) ?? table.len()
+        r.add(table[at..end])
+        at = end + 1
+    }
+    r.v4.sort_by { (a: Range, b: Range) -> std.Ordering => order(a, b) }
+    r.v6.sort_by { (a: Range, b: Range) -> std.Ordering => order(a, b) }
+    r
+}
+
+fn Ranges.add(mut r: Ranges, line: view str) {
+    if line.starts_with("#") { if line.starts_with("# made ") && r.made.is_empty() { r.made = line[7..].clone() }; return }
+    let tab = line.find("\t") ?? { return }
+    let slash = line.find("/") ?? { return }
+    if slash > tab { return }
+    let .Some(start) = Addr.parse(line[0..slash]) else { return }
+    let bits = (std.num.parse_u64(line[slash + 1..tab]) ?? { return }).to_u32()
+    // A range this wide would label half the internet.
+    if bits < (if start.v4 { 8 } else { 16 }) || bits > (if start.v4 { 32 } else { 128 }) { return }
+    let label = line[tab + 1..]
+    let name: u64 = 0
+    while name < r.names.len() && r.names[name] != label { name += 1 }
+    if name == r.names.len() { r.names.push(label.clone()) }
+    let row = Range { bits, start: mask(start, bits), name: name.to_u32() }
+    if start.v4 { r.v4.push(row) } else { r.v6.push(row) }
+}
+
+/// Who publishes the range `a` is in. The longest matching prefix wins.
+pub fn Ranges.find(r: Ranges, a: Addr) -> Option<str> {
+    let rows: [Range] = if a.v4 { r.v4.view_of() } else { r.v6.view_of() }
+    let from: u64 = 0
+    while from < rows.len() {
+        // One block of rows shares a prefix length and is sorted by address.
+        let bits = rows[from].bits
+        let to = first(rows, from, Range { bits: bits - 1, start: Addr { v4: a.v4, hi: 0, lo: 0 }, name: 0 })
+        let want = Range { bits, start: mask(a, bits), name: 0 }
+        let at = first(rows, from, want)
+        if at < to && rows[at].start == want.start { return .Some(r.names[rows[at].name.to_u64()].clone()) }
+        from = to
+    }
+    .None
+}
+
+/// The first row at or after `from` that does not sort before `want`.
+fn first(rows: [Range], from: u64, want: Range) -> u64 {
+    let (lo, hi) = (from, rows.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if order(rows[mid], want) == std.Ordering.Less { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+/// What to call a server. `peer` is the local process at the other end of a loopback connection.
+pub fn Ranges.label(r: Ranges, a: Addr, peer: str) -> model.Label {
+    if a.is_loopback() { return .ThisMac(peer.clone()) }
+    if a.is_overlay() { return .Overlay }
+    if a.is_local() { return .YourNetwork }
+    match r.find(a) { .Some(name) => .Network(name), .None => .Bare }
+}

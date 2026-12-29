@@ -1,0 +1,90 @@
+namespace vitals
+
+fn row(pid: i32, ppid: i32, resp: i32) -> Row { Row { pid, ppid, uid: 501, resp } }
+fn pids(rows: Vec<Row>, root: i32) -> str {
+    let out: Vec<Member> = []
+    members(rows, root, mut out)
+    let s = ""
+    for m in out { s.push("${m.row.pid}${match m.link { .Root => "r", .Child => "c", .Responsible => "h" }} ") }
+    s
+}
+
+test "children come by parent and helpers by responsibility" {
+    let rows: Vec<Row> = [row(1, 0, 1), row(10, 1, 10), row(11, 10, 10), row(12, 11, 10), row(20, 1, 10), row(21, 20, 10), row(30, 1, 30), row(31, 30, 30)]
+    assert pids(rows, 10) == "10r 11c 12c 20h 21c "
+    assert pids(rows, 30) == "30r 31c "
+    assert pids(rows, 99) == ""
+}
+
+test "the walk never goes through pid 1" { assert pids([row(1, 0, -1), row(5, 1, 5), row(6, 1, 6)], 5) == "5r " }
+
+test "a process credited to another app is noticed" {
+    let rows: Vec<Row> = [row(10, 1, 10), row(40, 10, 10)]
+    assert credited_elsewhere(rows, 40)
+    assert !credited_elsewhere(rows, 10)
+}
+
+test "CPU is a share of one core and never negative" {
+    let u: fn(u64) -> Option<Usage> = { ns => .Some(Usage { cpu_ns: ns, resident: 0, footprint: 0 }) }
+    assert share(u(1000), u(1500), 1000) == 0.5
+    assert share(u(1500), u(1000), 1000) == 0.0
+    assert share(.None, u(5000), 1000) == 0.0
+    assert share(u(0), u(5000), 0) == 0.0
+}
+
+fn flow(pid: i32, rx: u64, tx: u64) -> Flow { Flow { pid, proto: .Tcp, local: ip("192.0.2.10"), lport: 50001, remote: ip("198.51.100.7"), rport: 443, rx, tx } }
+
+test "rates come from two samples, and a counter that goes backwards gives none" {
+    provide { std.Unsafe } { provide { Kernel } {
+        let s = Sampler.new("")
+        s.take_flows(1_000_000_000, [flow(5, 1000, 100)])
+        assert s.flows[0].got == UNKNOWN
+        s.take_flows(3_000_000_000, [flow(5, 5000, 100), flow(6, 800, 0)])
+        assert s.flows[0].got == 2000.0 && s.flows[0].sent == 0.0
+        assert s.flows[1].got == 400.0
+        s.take_flows(4_000_000_000, [flow(5, 10, 200)])
+        assert s.flows[0].got == 0.0 && s.flows[0].sent == 100.0
+    } }
+}
+
+test "connections to one address and port share an entry, and a socket nettop lists is not added twice" {
+    provide { std.Unsafe } { provide { Kernel } {
+        let s = Sampler.new("198.51.100.0/24\tSample\n")
+        s.procs.push(Held { pid: 5, id: 900, parent: 1, link: .Root, name: "app", path: "", usage: .None, seen: 0, cpu: 0.0 })
+        let other = Flow { lport: 50002, ..flow(5, 10, 10) }
+        s.take_flows(1_000_000_000, [flow(5, 10, 10), other, flow(6, 1, 1)])
+        s.sockets.push(Owned { owner: 900, pid: 5, socket: Socket { tcp: true, state: ESTABLISHED, local: ip("192.0.2.10"), lport: 50001, remote: ip("198.51.100.7"), rport: 443 } })
+        s.sockets.push(Owned { owner: 900, pid: 5, socket: Socket { tcp: true, state: 1, local: ip("192.0.2.10"), lport: 80, remote: ip("0.0.0.0"), rport: 0 } })
+        s.sockets.push(Owned { owner: 900, pid: 5, socket: Socket { tcp: true, state: ESTABLISHED, local: ip("192.0.2.10"), lport: 50009, remote: ip("203.0.113.90"), rport: 8443 } })
+        s.group()
+        assert s.servers.len() == 2
+        assert s.servers[0].count == 2 && s.servers[0].address == "198.51.100.7" && s.servers[0].label == model.Label.Network("Sample")
+        assert s.servers[1].address == "203.0.113.90" && s.servers[1].port == 8443 && s.servers[1].sent < 0.0
+    } }
+}
+
+test "a pid that was reused is a gone app, not the new one" {
+    provide { std.Unsafe } { provide { Kernel } {
+        let s = Sampler.new("")
+        // Pid 1 is always there. The remembered id belongs to a process that no longer is.
+        s.aim(1)
+        s.root = s.root + 1
+        let snap = s.full()
+        assert snap.procs.is_empty() && snap.notes.contains(model.Note.Gone)
+    } }
+}
+
+test "a system process has no numbers and says so" {
+    provide { std.Unsafe } { provide { Kernel } {
+        let s = Sampler.new("")
+        s.aim(1)
+        let snap = s.full()
+        assert snap.procs.len() >= 1 && !snap.procs[0].readable && snap.notes.contains(model.Note.SystemOwned)
+    } }
+}
+
+test "names and folders are cut from paths" {
+    assert last_part("/Applications/Sample.app/Contents/MacOS/Sample") == "Sample"
+    assert folder_of("/tmp/Documents/draft.txt") == "Documents" && folder_of("/draft.txt") == "/"
+    assert is_quiet("/usr/share/x") && is_quiet("/dev/null") && !is_quiet("/Users/x") && !is_quiet("/private/tmp/x")
+}

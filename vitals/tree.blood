@@ -1,0 +1,39 @@
+/// Which processes belong to an app.
+namespace vitals
+
+@derive(Copy) pub struct Member { pub row: Row, pub link: model.Link }
+
+/// The window's owner, its descendants by parent pid (never through pid 1), then every process that macOS holds
+/// the owner responsible for, with their descendants.
+pub fn members(rows: Vec<Row>, root: i32, mut out: Vec<Member>) {
+    out.clear()
+    for r in rows { if r.pid == root { out.push(Member { row: r, link: .Root }) } }
+    if out.is_empty() { return }
+    descend(rows, 0, mut out)
+    for r in rows {
+        if r.resp != root || has(out, r.pid) { continue }
+        out.push(Member { row: r, link: .Responsible })
+        descend(rows, out.len() - 1, mut out)
+    }
+}
+
+fn has(out: Vec<Member>, pid: i32) -> bool {
+    for m in out { if m.row.pid == pid { return true } }
+    false
+}
+
+/// Appends the children of every member from `at` on.
+fn descend(rows: Vec<Row>, at: u64, mut out: Vec<Member>) {
+    let i = at
+    while i < out.len() {
+        let parent = out[i].row.pid
+        for r in rows { if r.ppid == parent && r.pid > 1 && !has(out, r.pid) { out.push(Member { row: r, link: .Child }) } }
+        i += 1
+    }
+}
+
+/// True when macOS credits the owner itself to another app, so its helpers are credited there too.
+pub fn credited_elsewhere(rows: Vec<Row>, root: i32) -> bool {
+    for r in rows { if r.pid == root { return r.resp > 0 && r.resp != root } }
+    false
+}

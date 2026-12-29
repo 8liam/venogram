@@ -1,0 +1,27 @@
+/// Raw rows for scripts/check-data.sh, which compares them with lsof and ps. Names and paths appear here and nowhere else.
+namespace vitals
+
+/// One full look at `pid` in tab separated rows, followed by the servers of the last snapshot that the glass got.
+pub fn dump(pid: i32, last: model.Snapshot, table: str) -> str needs { Kernel, std.Unsafe } {
+    let s = Sampler.new(table)
+    s.aim(pid)
+    let _ = s.full()
+    let out = ""
+    for h in s.procs {
+        let .Some(u) = h.usage else { out.push("proc\t${h.pid}\t${h.link}\t-\t-\t-\t${h.name}\n"); continue }
+        out.push("proc\t${h.pid}\t${h.link}\t${u.cpu_ns}\t${u.resident}\t${u.footprint}\t${h.name}\n")
+    }
+    for i in 0..s.procs.len() {
+        let pid = s.procs[i].pid
+        for o in s.reader.open(pid) {
+            match o {
+                .File(path) => out.push("file\t$pid\t$path\n"),
+                .Socket(k) => out.push("sock\t$pid\t${if k.tcp { "TCP" } else { "UDP" }}\t${k.state}\t${k.local.text()}\t${k.lport}\t${k.remote.text()}\t${k.rport}\n"),
+            }
+        }
+    }
+    for p in last.procs { out.push("shown\t${p.pid}\t${p.cpu}\t${p.memory}\n") }
+    for v in last.servers { out.push("server\t${v.proto}\t${v.address}\t${v.port}\t${v.count}\t${v.sent}\t${v.got}\n") }
+    out.push("total\tprocs=${last.procs.len()}\tfiles=${last.files.len()}\tservers=${last.servers.len()}\tflows_ready=${last.flows_ready}\n")
+    out
+}

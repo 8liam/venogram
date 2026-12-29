@@ -1,0 +1,123 @@
+/// IP addresses as numbers, so that text from nettop and bytes from the kernel compare equal.
+namespace vitals
+
+/// An IPv4 address sits in the low 32 bits of `lo`. A mapped address (::ffff:a.b.c.d) is stored as IPv4.
+@derive(Copy, Eq, Hash) pub struct Addr { pub v4: bool, pub hi: u64, pub lo: u64 }
+
+const MAPPED: u64 = 0xFFFF00000000
+
+fn addr6(hi: u64, lo: u64) -> Addr {
+    if hi == 0 && (lo & 0xFFFFFFFF00000000) == MAPPED { return Addr { v4: true, hi: 0, lo: lo & 0xFFFFFFFF } }
+    Addr { v4: false, hi, lo }
+}
+
+/// Reads an address in network byte order: 4 bytes or 16.
+pub fn Addr.from_bytes(b: [u8]) -> Addr {
+    let (hi, lo): (u64, u64) = (0, 0)
+    for i in 0..b.len() {
+        hi = (hi << 8) | (lo >> 56)
+        lo = (lo << 8) | b[i].to_u64()
+    }
+    if b.len() == 4 { Addr { v4: true, hi: 0, lo } } else { addr6(hi, lo) }
+}
+
+fn parse_v4(s: str) -> Option<u64> {
+    let parts = s.split(".")
+    if parts.len() != 4 { return .None }
+    let v: u64 = 0
+    for p in parts {
+        let n = std.num.parse_u64(p) ?? 256
+        if n > 255 { return .None }
+        v = v * 256 + n
+    }
+    .Some(v)
+}
+
+fn parse_hex(s: str) -> Option<u64> {
+    if s.is_empty() || s.len() > 4 { return .None }
+    let v: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let d: u64 = if c >= '0' && c <= '9' { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { return .None }
+        v = v * 16 + d
+    }
+    .Some(v)
+}
+
+/// The groups on one side of `::`. A dotted quad at the end counts as two.
+fn groups(s: str) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    if s.is_empty() { return .Some(out) }
+    let parts = s.split(":")
+    for i in 0..parts.len() {
+        if parts[i].contains(".") && i + 1 == parts.len() {
+            let v = parse_v4(parts[i])?
+            out.push(v >> 16)
+            out.push(v & 0xFFFF)
+        } else { out.push(parse_hex(parts[i])?) }
+    }
+    .Some(out)
+}
+
+/// Reads `192.0.2.1`, `2001:db8::1` or `fe80::1%en0`. The zone is dropped.
+pub fn Addr.parse(text: str) -> Option<Addr> {
+    let cut = text.find("%") ?? text.len()
+    let s = text[0..cut].clone()
+    if !s.contains(":") { return .Some(Addr { v4: true, hi: 0, lo: parse_v4(s)? }) }
+    let gap = s.find("::") ?? s.len()
+    let left = groups(s[0..gap].clone())?
+    let right = if gap < s.len() { groups(s[gap + 2..].clone())? } else { [] }
+    let n = left.len() + right.len()
+    if n > 8 || (gap == s.len() && n != 8) { return .None }
+    let (hi, lo): (u64, u64) = (0, 0)
+    for i in 0..8 {
+        let g: u64 = if i < left.len() { left[i] } else if i >= 8 - right.len() { right[i + right.len() - 8] } else { 0 }
+        hi = (hi << 16) | (lo >> 48)
+        lo = (lo << 16) | g
+    }
+    .Some(addr6(hi, lo))
+}
+
+/// The usual short form: the longest run of zero groups becomes `::`.
+pub fn Addr.text(a: Addr) -> str {
+    if a.v4 { return "${a.lo >> 24}.${(a.lo >> 16) & 255}.${(a.lo >> 8) & 255}.${a.lo & 255}" }
+    let g: [u64; 8] = [0; 8]
+    for i in 0..4 {
+        g[i] = (a.hi >> (48 - i * 16)) & 0xFFFF
+        g[i + 4] = (a.lo >> (48 - i * 16)) & 0xFFFF
+    }
+    let (at, len): (u64, u64) = (8, 1)
+    for i in 0..8 {
+        let run: u64 = 0
+        while i + run < 8 && g[i + run] == 0 { run += 1 }
+        if run > len { at = i; len = run }
+    }
+    let out = ""
+    let i: u64 = 0
+    while i < 8 {
+        if i == at { out.push("::"); i += len; continue }
+        if i > 0 && !out.ends_with(":") { out.push(":") }
+        push_hex(mut out, g[i])
+        i += 1
+    }
+    out
+}
+
+fn push_hex(mut out: str, v: u64) {
+    let started = false
+    for i in 0..4 {
+        let d = ((v >> (12 - i * 4)) & 15).to_u8()
+        if d != 0 || started || i == 3 { started = true; out.push_byte(if d < 10 { '0' + d } else { 'a' + (d - 10) }) }
+    }
+}
+
+pub fn Addr.is_loopback(a: Addr) -> bool { if a.v4 { a.lo >> 24 == 127 } else { a.hi == 0 && a.lo == 1 } }
+
+/// Private, link-local, multicast and broadcast: nothing beyond the local network.
+pub fn Addr.is_local(a: Addr) -> bool {
+    if a.v4 { return a.lo >> 24 == 10 || a.lo >> 20 == 0xAC1 || a.lo >> 16 == 0xC0A8 || a.lo >> 16 == 0xA9FE || a.lo >> 28 == 14 || a.lo == 0xFFFFFFFF }
+    (a.hi >> 57 == 0x7E && !a.is_overlay()) || a.hi >> 54 == 0x3FA || a.hi >> 56 == 0xFF
+}
+
+/// 100.64.0.0/10 and fd7a:115c:a1e0::/48. Tailscale uses both, carriers use the first.
+pub fn Addr.is_overlay(a: Addr) -> bool { if a.v4 { a.lo >> 22 == 0x191 } else { a.hi >> 16 == 0xFD7A115CA1E0 } }

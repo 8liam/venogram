@@ -15,7 +15,8 @@ Package {
             "AXIsProcessTrusted", "bundleIdentifier", "CACurrentMediaTime", "CGPreflightListenEventAccess", "CGPreflightScreenCaptureAccess",
             "dateWithTimeIntervalSinceNow:", "finishLaunching", "getrusage", "mainBundle", "nextEventMatchingMask:untilDate:inMode:dequeue:",
             "NSApplication", "NSBundle", "NSDate", "NSString", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getClass", "objc_release",
-            "objc_retain", "sel_registerName", "sendEvent:", "setActivationPolicy:", "sharedApplication", "stringWithUTF8String:", "UTF8String",
+            "objc_retain", "resourcePath", "sel_registerName", "sendEvent:", "setActivationPolicy:", "sharedApplication", "stringWithUTF8String:",
+            "UTF8String",
         ]
         macos: Link { frameworks: ["AppKit", "QuartzCore", "Metal", "CoreGraphics", "ApplicationServices", "Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "AudioToolbox"] }
     }

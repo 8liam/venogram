@@ -1,0 +1,298 @@
+/// The sampling loop: turns orders into snapshots. It is the only part that decides when the kernel is asked.
+namespace vitals
+
+const MS: u64 = 1_000_000
+const USAGE_EVERY: u64 = 250 * MS
+const OPEN_EVERY: u64 = 500 * MS
+const TABLE_EVERY: u64 = 1000 * MS
+/// CPU needs two samples, so the second comes soon after the first.
+const SECOND_LOOK: u64 = 60 * MS
+/// nettop costs 0.35 s of CPU to start, so it stays a little after the glass shuts.
+const LINGER: u64 = 5000 * MS
+/// TCP state "established" in `socket_fdinfo`.
+const ESTABLISHED: u32 = 4
+
+struct Held { pid: i32, id: u64, parent: u64, link: model.Link, name: str, path: str, usage: Option<Usage>, seen: u64, cpu: f64 }
+struct Owned { owner: u64, pid: i32, socket: Socket }
+@derive(Copy, Eq, Hash) struct FlowKey { pid: i32, proto: u8, local: Addr, lport: u32, remote: Addr, rport: u32 }
+@derive(Copy) struct Measured { flow: Flow, sent: f64, got: f64 }
+
+/// Whether nettop can be believed right now.
+@derive(Copy, Eq) enum Flows { Off, Asked, Ready, Broken }
+
+/// Everything known about the watched app, and what is needed to compare one look with the next.
+pub struct Sampler {
+    reader: Reader, names: Ranges, rows: Vec<Row>, members: Vec<Member>, procs: Vec<Held>, files: Vec<model.File>
+    sockets: Vec<Owned>, servers: Vec<model.Server>, flows: Vec<Measured>, totals: Map<FlowKey, (u64, u64)>, flows_at: u64
+    state: Flows, target: i32, root: u64, seq: u64
+}
+
+pub fn Sampler.new(table: str) -> Sampler needs { Kernel } {
+    Sampler {
+        reader: Reader.new(), names: Ranges.parse(table), rows: [], members: [], procs: [], files: []
+        sockets: [], servers: [], flows: [], totals: Map.new<FlowKey, (u64, u64)>(), flows_at: 0
+        state: .Off, target: 0, root: 0, seq: 0
+    }
+}
+
+/// Points the sampler at another process and forgets the last one.
+pub fn Sampler.aim(mut s: Sampler, pid: i32) needs { Kernel } {
+    s.target = pid
+    s.root = match s.reader.ids(pid) { .Some(ids) => ids.0, .None => 0 }
+    s.procs.clear()
+    s.files.clear()
+    s.sockets.clear()
+    s.servers.clear()
+}
+
+fn last_part(path: str) -> str {
+    let at = path.len()
+    while at > 0 && path.byte(at - 1) != '/' { at -= 1 }
+    path[at..].clone()
+}
+fn folder_of(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) != '/' { end -= 1 }
+    if end <= 1 { return "/" }
+    last_part(path[0..end - 1].clone())
+}
+/// Places that belong to the system: counted, not drawn.
+fn is_quiet(path: str) -> bool { path.starts_with("/System/") || path.starts_with("/usr/") || path.starts_with("/Library/Apple/") || path.starts_with("/private/var/db/") || path.starts_with("/dev/") }
+/// Parts of an app itself say less than the files it works on, so they come later.
+fn is_part_of_app(path: str) -> bool { path.contains(".app/Contents/") || path.contains(".framework/") }
+
+fn hash(owner: u64, text: str) -> u64 { std.hash.xxh64(std.bytes.of_str(text), owner) }
+
+/// The process table and who is in the tree.
+fn Sampler.look_at_table(mut s: Sampler) needs { Kernel, std.Unsafe } {
+    s.reader.table(mut s.rows)
+    members(s.rows, s.target, mut s.members)
+    let old = std.mem.replace(mut s.procs, [])
+    for m in s.members {
+        let .Some((id, parent)) = s.reader.ids(m.row.pid) else { continue }
+        let at = old.find_index({ (h: Held) -> bool => h.id == id }) ?? old.len()
+        if at < old.len() {
+            let h = std.mem.replace(mut old[at], Held { pid: 0, id: 0, parent: 0, link: m.link, name: "", path: "", usage: .None, seen: 0, cpu: 0.0 })
+            h.link = m.link
+            h.parent = parent
+            s.procs.push(move h)
+        } else {
+            let path = s.reader.path(m.row.pid)
+            s.procs.push(Held { pid: m.row.pid, id, parent, link: m.link, name: last_part(path), path, usage: .None, seen: 0, cpu: 0.0 })
+        }
+    }
+}
+
+/// CPU and memory. A counter that goes backwards gives no CPU rather than a wild number.
+fn Sampler.look_at_usage(mut s: Sampler) needs { Kernel } {
+    for i in 0..s.procs.len() {
+        let next = s.reader.usage(s.procs[i].pid)
+        let now = std.perf.now_ns()
+        s.procs[i].cpu = share(s.procs[i].usage, next, now - s.procs[i].seen)
+        s.procs[i].usage = next
+        s.procs[i].seen = now
+    }
+}
+
+/// CPU time between two looks as a share of one core.
+pub fn share(before: Option<Usage>, after: Option<Usage>, elapsed: u64) -> f64 {
+    match (before, after) {
+        (.Some(a), .Some(b)) => if b.cpu_ns < a.cpu_ns || elapsed == 0 { 0.0 } else { (b.cpu_ns - a.cpu_ns).to_f64() / elapsed.to_f64() },
+        _ => 0.0,
+    }
+}
+
+/// Files and sockets. A file that several processes hold is credited to the first of them.
+fn Sampler.look_at_open(mut s: Sampler) needs { Kernel } {
+    s.sockets.clear()
+    let seen: Set<str> = Set.new<str>()
+    let (work, parts): (Vec<model.File>, Vec<model.File>) = ([], [])
+    for i in 0..s.procs.len() {
+        let (pid, id) = (s.procs[i].pid, s.procs[i].id)
+        let open = s.reader.open(pid)
+        // The pid may have passed to another process while its descriptors were read.
+        let same = match s.reader.ids(pid) { .Some(ids) => ids.0 == id, .None => false }
+        if !same { continue }
+        for o in open {
+            match o {
+                .Socket(k) => s.sockets.push(Owned { owner: id, pid, socket: k }),
+                .File(path) => {
+                    if !seen.insert(path.clone()) { continue }
+                    let f = model.File { id: hash(id, path), owner: id, name: last_part(path), folder: folder_of(path), path: path.clone(), quiet: is_quiet(path) }
+                    if is_part_of_app(path) { parts.push(move f) } else { work.push(move f) }
+                },
+            }
+        }
+    }
+    work.append_move(move parts)
+    s.files = move work
+}
+
+/// Takes one nettop sample and works out rates from the totals of the one before.
+pub fn Sampler.take_flows(mut s: Sampler, at: u64, flows: Vec<Flow>) {
+    let first = s.state != Flows.Ready
+    let secs = (at - s.flows_at).to_f64() / 1_000_000_000.0
+    let totals: Map<FlowKey, (u64, u64)> = Map.new<FlowKey, (u64, u64)>()
+    s.flows.clear()
+    for f in flows {
+        let key = FlowKey { pid: f.pid, proto: if f.proto is .Tcp { 0 } else { 1 }, local: f.local, lport: f.lport, remote: f.remote, rport: f.rport }
+        // A connection that was not in the last sample has moved all its bytes since then.
+        let was: (u64, u64) = if s.totals.get_view(key) is .Some(t) { (t.0, t.1) } else { (0, 0) }
+        let m = Measured { flow: f, sent: UNKNOWN, got: UNKNOWN }
+        if !first {
+            m.sent = if f.tx < was.1 { 0.0 } else { (f.tx - was.1).to_f64() / secs }
+            m.got = if f.rx < was.0 { 0.0 } else { (f.rx - was.0).to_f64() / secs }
+        }
+        s.flows.push(m)
+        totals.insert(key, (f.rx, f.tx))
+    }
+    s.totals = move totals
+    s.flows_at = at
+    s.state = .Ready
+}
+
+/// A rate that has not been measured yet.
+pub const UNKNOWN: f64 = -1.0
+
+/// The local process at the other end of a loopback connection.
+fn Sampler.peer(mut s: Sampler, local: Addr, lport: u32, remote: Addr, rport: u32) -> str needs { Kernel } {
+    for m in s.flows {
+        if m.flow.lport == rport && m.flow.rport == lport && m.flow.local == remote && m.flow.remote == local { return last_part(s.reader.path(m.flow.pid)) }
+    }
+    ""
+}
+
+/// Connections from one process to one address and port share an entry. nettop comes first, and sockets that it has
+/// not listed yet are added without a rate.
+fn Sampler.group(mut s: Sampler) needs { Kernel } {
+    let out: Vec<model.Server> = []
+    if s.state == Flows.Ready {
+        for i in 0..s.flows.len() {
+            let m = s.flows[i]
+            let at = s.procs.find_index({ (h: Held) -> bool => h.pid == m.flow.pid }) ?? { continue }
+            let owner = s.procs[at].id
+            s.add(mut out, owner, m.flow.proto, m.flow.local, m.flow.lport, m.flow.remote, m.flow.rport, m.sent, m.got)
+        }
+    }
+    let listed = out.len()
+    for i in 0..s.sockets.len() {
+        let (owner, k) = (s.sockets[i].owner, s.sockets[i].socket)
+        if k.rport == 0 || (k.tcp && k.state != ESTABLISHED) { continue }
+        let id = server_id(owner, k.tcp, k.remote, k.rport)
+        let known = false
+        for j in 0..listed { if out[j].id == id { known = true } }
+        if !known { s.add(mut out, owner, if k.tcp { .Tcp } else { .Udp }, k.local, k.lport, k.remote, k.rport, UNKNOWN, UNKNOWN) }
+    }
+    s.servers = move out
+}
+
+/// QUIC counts as UDP here, because libproc calls it that.
+fn server_id(owner: u64, tcp: bool, a: Addr, port: u32) -> u64 { hash(owner, "$tcp ${a.hi} ${a.lo} $port") }
+
+fn Sampler.add(mut s: Sampler, mut out: Vec<model.Server>, owner: u64, proto: Proto, local: Addr, lport: u32, remote: Addr, rport: u32, sent: f64, got: f64) needs { Kernel } {
+    let id = server_id(owner, proto is .Tcp, remote, rport)
+    for i in 0..out.len() {
+        if out[i].id != id { continue }
+        out[i].count += 1
+        out[i].sent += sent
+        out[i].got += got
+        return
+    }
+    let peer = if remote.is_loopback() { s.peer(local, lport, remote, rport) } else { "" }
+    out.push(model.Server { id, owner, label: s.names.label(remote, peer), address: remote.text(), port: rport, proto: proto.name(), count: 1, sent, got })
+}
+
+/// The present state as a snapshot. Without the root process it says that the app is gone.
+fn Sampler.snapshot(mut s: Sampler) -> model.Snapshot needs { Kernel } {
+    s.seq += 1
+    let snap = model.Snapshot { target: s.target, seq: s.seq, at_ns: std.perf.now_ns(), flows_ready: s.state == Flows.Ready, procs: [], files: [], servers: [], notes: [] }
+    let alive = match s.reader.ids(s.target) { .Some(ids) => ids.0 == s.root, .None => false }
+    if !alive { snap.notes.push(.Gone); return snap }
+    for h in s.procs {
+        let inside = s.holds(h.parent)
+        let (readable, memory): (bool, u64) = match h.usage { .Some(u) => (true, u.footprint), .None => (false, 0) }
+        snap.procs.push(model.Proc { id: h.id, parent: if inside { h.parent } else { s.root }, pid: h.pid, name: h.name.clone(), path: h.path.clone(), link: h.link, readable, cpu: h.cpu, memory })
+        if h.link == model.Link.Root && !readable && !s.owned(h.pid) { snap.notes.push(.SystemOwned) }
+    }
+    snap.files = s.files.clone()
+    snap.servers = s.servers.clone()
+    if s.state == Flows.Broken { snap.notes.push(.FlowsLimited) }
+    if credited_elsewhere(s.rows, s.target) || !s.reader.knows_helpers() { snap.notes.push(.HelpersElsewhere) }
+    snap
+}
+
+fn Sampler.holds(s: Sampler, id: u64) -> bool {
+    for h in s.procs { if h.id == id { return true } }
+    false
+}
+
+fn Sampler.owned(s: Sampler, pid: i32) -> bool {
+    for r in s.rows { if r.pid == pid { return r.uid == s.reader.uid } }
+    false
+}
+
+/// A full look at everything, for the first snapshot and for `dump`.
+pub fn Sampler.full(mut s: Sampler) -> model.Snapshot needs { Kernel, std.Unsafe } {
+    s.look_at_table()
+    s.look_at_usage()
+    s.look_at_open()
+    s.group()
+    s.snapshot()
+}
+
+/// Serves orders until `Quit`. `flow_orders` and `flow_samples` lead to `read_flows` on another thread.
+pub fn sample(orders: std.sync.Channel<model.Order>, flow_orders: std.sync.Sink<FlowOrder>, flow_samples: std.sync.Channel<FlowSample>, out: std.sync.Sink<model.Snapshot>, table: str) needs { Kernel, std.Unsafe } {
+    let s = Sampler.new(table)
+    let watching = false
+    let rested: u64 = 0
+    let (usage_at, open_at, table_at): (u64, u64, u64) = (0, 0, 0)
+    loop {
+        let now = std.perf.now_ns()
+        let due = if watching { usage_at } else { rested + LINGER }
+        let next: Option<model.Order> = if !watching && s.state == Flows.Off {
+            try { .Some(orders.recv()?) } catch { std.sync.ChannelClosed { .. } => .Some(.Quit) }
+        } else {
+            match orders.recv_timeout(if due > now { due - now } else { 0 }) { .Ok(o) => .Some(o), .Err(.Timeout) => .None, .Err(.Closed) => .Some(.Quit) }
+        }
+        match next {
+            .Some(.Quit) => break,
+            .Some(.Rest) => { watching = false; rested = std.perf.now_ns(); continue },
+            .Some(.Watch(pid)) => {
+                if s.state == Flows.Off {
+                    // Leave nothing from the last run that could pass for a new sample.
+                    while flow_samples.try_recv() is .Ok(_) { }
+                    s.state = .Asked
+                    let _ = flow_orders.try_send(.Start)
+                }
+                s.aim(pid)
+                watching = true
+                let _ = out.try_send(s.full())
+                let t = std.perf.now_ns()
+                usage_at = t + SECOND_LOOK
+                open_at = t + OPEN_EVERY
+                table_at = t + TABLE_EVERY
+                continue
+            },
+            .None => (),
+        }
+        if !watching {
+            let _ = flow_orders.try_send(.Stop)
+            s.state = .Off
+            s.totals.clear()
+            continue
+        }
+        let fresh = false
+        while flow_samples.try_recv() is .Ok(sample) {
+            match sample { .Flows(at, flows) => { s.take_flows(at, flows); fresh = true }, .Limited => s.state = .Broken }
+        }
+        let t = std.perf.now_ns()
+        if t >= table_at { s.look_at_table(); table_at = t + TABLE_EVERY }
+        s.look_at_usage()
+        if t >= open_at { s.look_at_open(); open_at = t + OPEN_EVERY; fresh = true }
+        if fresh { s.group() }
+        let _ = out.try_send(s.snapshot())
+        usage_at = t + USAGE_EVERY
+    }
+    // Closing the channel is what ends `read_flows`.
+    std.sync.Sink.close(flow_orders)
+}

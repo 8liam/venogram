@@ -1,0 +1,35 @@
+namespace vitals
+
+/// The shape of real output. Names are invented and addresses are from the documentation ranges.
+const SAMPLE: str = ",interface,state,bytes_in,bytes_out,\nSample Editor.v2.beta.4101,,,5000,700,\ntcp4 192.0.2.10:50001<->198.51.100.7:443,en0,Established,4000,600,\nquic4 192.0.2.10:50002<->203.0.113.90:443,en0,,1000,100,\ntcp4 *:8080<->*:*,,Listen,,,\ntcp4 192.0.2.10:50003<->198.51.100.8:443,en0,TimeWait,9,9,\nHelper, Inc.77,,,1,2,\ntcp6 2001:db8::10.50004<->2001:db8:1::5.443,en0,Established,1,2,\nudp6 *.5353<->*.*,,,,,\nudp4 192.0.2.10:50005<->198.51.100.9:53,en0,,30,40,\n"
+
+fn read(text: str) -> Parser {
+    let p = Parser.new()
+    for line in text.lines() { p.take(line) }
+    p
+}
+
+test "flows carry their owner, ends and totals" {
+    let p = read(SAMPLE)
+    assert p.started && !p.strange
+    assert p.flows.len() == 4
+    let a = p.flows[0]
+    assert a.pid == 4101 && a.proto == Proto.Tcp && a.local == ip("192.0.2.10") && a.lport == 50001 && a.remote == ip("198.51.100.7") && a.rport == 443 && a.rx == 4000 && a.tx == 600
+    assert p.flows[1].proto == Proto.Quic && p.flows[1].pid == 4101
+    let c = p.flows[2]
+    assert c.pid == 77 && c.remote == ip("2001:db8:1::5") && c.rport == 443 && c.lport == 50004
+    assert p.flows[3].proto == Proto.Udp && p.flows[3].rport == 53
+}
+
+test "a new header starts a new sample" { assert read("$SAMPLE$SAMPLE").flows.len() == 4 }
+
+test "carriage returns from the terminal do no harm" { assert read(SAMPLE.replace("\n", "\r\n")).flows.len() == 4 }
+
+test "an unknown header is reported" {
+    assert read(",time,interface,state,bytes_in,bytes_out,\n").strange
+    assert !read("").started
+}
+
+test "broken lines are skipped" {
+    assert read(",interface,state,bytes_in,bytes_out,\nApp.5,,,1,1,\ntcp4 192.0.2.10:x<->198.51.100.7:443,en0,Established,1,1,\ntcp4 192.0.2.10:1<->,en0,Established,1,1,\ntcp4 192.0.2\n").flows.is_empty()
+}

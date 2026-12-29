@@ -1,0 +1,65 @@
+namespace vitals
+
+fn hex(c: u8) -> u8 { if c <= '9' { c - '0' } else { c - 'a' + 10 } }
+fn unpack(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 'z' {
+            let end = s.find_from(".", i) ?? s.len()
+            for _ in 0..std.num.parse_u64(s[i + 1..end].clone()) ?? 0 { out.push(0) }
+            i = end + 1
+        } else { out.push(hex(s.byte(i)) * 16 + hex(s.byte(i + 1))); i += 2 }
+    }
+    out
+}
+fn ip(s: str) -> Addr { Addr.parse(s) ?? Addr { v4: false, hi: 0, lo: 0 } }
+
+test "a process row gives pid and parent" {
+    let .Some(r) = read_row(FIXTURE_PID, unpack(SHORT_BSD_RECORD)) else { assert false; return }
+    assert r.pid == FIXTURE_PID
+    assert r.ppid == FIXTURE_PARENT
+}
+
+test "unique ids are read, and the parent is older" {
+    let .Some((id, parent)) = read_ids(unpack(UNIQUE_ID_RECORD)) else { assert false; return }
+    assert parent > 0
+    assert id > parent
+}
+
+test "usage has CPU, resident and footprint" {
+    let .Some(u) = read_usage(unpack(USAGE_RECORD), 125.0 / 3.0) else { assert false; return }
+    assert u.cpu_ns > 1_000_000 && u.cpu_ns < 10_000_000_000
+    assert u.resident > 1_000_000 && u.resident < 1_000_000_000
+    assert u.footprint > 1_000_000 && u.footprint < 1_000_000_000
+}
+
+test "a file descriptor gives its path" { assert (read_file(unpack(FILE_RECORD)) ?? "") == "/private/tmp/venogram-fixture/open file.txt" }
+
+test "sockets give both ends and the state" {
+    let .Some(a) = read_socket(unpack(TCP4_RECORD)) else { assert false; return }
+    assert a.tcp && a.state == ESTABLISHED && a.local == ip("127.0.0.1") && a.remote == ip("127.0.0.1") && a.lport == 48102 && a.rport == 48101
+    let .Some(b) = read_socket(unpack(TCP6_RECORD)) else { assert false; return }
+    assert b.tcp && b.state == ESTABLISHED && b.remote == ip("::1") && b.lport == 48104 && b.rport == 48103
+    let .Some(c) = read_socket(unpack(UDP_RECORD)) else { assert false; return }
+    assert !c.tcp && c.rport == 9 && c.lport == 48105
+    let .Some(d) = read_socket(unpack(LISTEN_RECORD)) else { assert false; return }
+    assert d.tcp && d.state != ESTABLISHED && d.rport == 0
+}
+
+test "a record that was cut off is refused" {
+    let row = unpack(SHORT_BSD_RECORD)
+    assert read_row(1, row[0..63]).is_none()
+    assert read_ids(unpack(UNIQUE_ID_RECORD)[0..40]).is_none()
+    assert read_usage(unpack(USAGE_RECORD)[0..100], 1.0).is_none()
+    assert read_file(unpack(FILE_RECORD)[0..1199]).is_none()
+    assert read_socket(unpack(TCP4_RECORD)[0..500]).is_none()
+    assert read_socket([]).is_none()
+}
+
+test "addresses survive reading and writing" {
+    for s in ["192.0.2.7", "255.255.255.255", "2001:db8::1", "::1", "::", "fe80::1:0:0:2", "2001:db8:1:2:3:4:5:6"] { assert ip(s).text() == s }
+    assert ip("fe80::1%en0").text() == "fe80::1"
+    assert ip("::ffff:192.0.2.7").text() == "192.0.2.7"
+    for s in ["", "1.2.3", "1.2.3.256", "a.b.c.d", "2001:db8", "1::2::3", ":::", "12345::", "localhost"] { assert Addr.parse(s).is_none() }
+}

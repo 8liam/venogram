@@ -1,0 +1,35 @@
+/// Arguments for checks. None of them ever shows synthetic data.
+namespace venogram
+
+/// What the app does when it starts.
+@derive(Copy, Eq) pub enum Mode {
+    /// Waits for the hold key.
+    Normal,
+    /// Moves the glass on a path and leaves the pointer alone.
+    Orbit,
+    /// Holds the glass at one place.
+    At,
+    /// Visits windows of different apps.
+    Tour,
+    /// Asks the kernel and writes rows. No glass.
+    Dump,
+    Clip, Icon,
+}
+
+pub struct Options { pub mode: Mode, pub log: str, pub out: str, pub seconds: f64, pub at: Pt, pub pid: i32, pub fallback: bool, pub split: bool, pub quiet: bool }
+
+fn value(args: Vec<str>, flag: str, offset: u64) -> Option<str> {
+    for i in 0..args.len() { if args[i] == flag && i + offset < args.len() { return .Some(args[i + offset].clone()) } }
+    .None
+}
+fn number(args: Vec<str>, flag: str, offset: u64) -> f64 { std.num.parse_f64(value(args, flag, offset) ?? "0") ?? 0.0 }
+
+pub fn Options.read(args: Vec<str>) -> Options {
+    let out = value(args, "--dump", 1) ?? (value(args, "--clip", 1) ?? (value(args, "--icon", 1) ?? ""))
+    let mode: Mode = if args.contains("--dump") { .Dump } else if args.contains("--clip") { .Clip } else if args.contains("--icon") { .Icon } else if args.contains("--tour") { .Tour } else if args.contains("--at") { .At } else if args.contains("--orbit") { .Orbit } else { .Normal }
+    Options {
+        mode, out, log: value(args, "--log", 1) ?? "", seconds: number(args, "--seconds", 1)
+        at: Pt { x: number(args, "--at", 1), y: number(args, "--at", 2) }, pid: number(args, "--pid", 1).to_i32()
+        fallback: args.contains("--fallback"), split: args.contains("--split"), quiet: args.contains("--quiet")
+    }
+}

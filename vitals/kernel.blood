@@ -1,15 +1,145 @@
-/// libproc bindings.
+/// libproc bindings and record decoding. Offsets are from `offsetof` on the macOS 27.0 SDK, see docs/notes/DATA.md.
+/// A refusal is a value here: every reader gives `None` or false on a short answer, never a zero that looks real.
 namespace vitals
 
-pub extern service Proc {
+pub shareable extern service Kernel {
+    fn listallpids(@ptr mut pids: [i32], bytes: i32) -> i32 = "proc_listallpids"
+    fn pidinfo(pid: i32, flavor: i32, arg: u64, @ptr mut buf: [u8], size: i32) -> i32 = "proc_pidinfo"
+    fn pidfdinfo(pid: i32, fd: i32, flavor: i32, @ptr mut buf: [u8], size: i32) -> i32 = "proc_pidfdinfo"
+    fn pidpath(pid: i32, @ptr mut buf: [u8], size: u32) -> i32 = "proc_pidpath"
+    fn rusage(pid: i32, flavor: i32, @ptr mut buf: [u8]) -> i32 = "proc_pid_rusage"
     fn timebase(@ptr mut out: [u32]) -> i32 = "mach_timebase_info"
+    fn uid() -> u32 = "getuid"
+    fn find(from: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    @indirect fn responsible(fp: u64, pid: i32) -> i32
 }
 
-/// Nanoseconds in one tick of the kernel's CPU clock.
-pub fn tick_ns() -> f64 needs { Proc } {
+const LIST_FDS: i32 = 1
+const SHORT_BSD: i32 = 13
+const UNIQUE_ID: i32 = 17
+const FD_VNODE_PATH: i32 = 2
+const FD_SOCKET: i32 = 3
+const RUSAGE_V4: i32 = 4
+const SHORT_BSD_SIZE: u64 = 64
+const UNIQUE_ID_SIZE: u64 = 56
+const RUSAGE_SIZE: u64 = 296
+const VNODE_SIZE: u64 = 1200
+const SOCKET_SIZE: u64 = 792
+const PATH_SIZE: u64 = 4096
+const KIND_VNODE: u32 = 1
+const KIND_SOCKET: u32 = 2
+/// The default search order of `dlsym`.
+const ANYWHERE: i64 = -2
+
+@derive(Copy) pub struct Row { pub pid: i32, pub ppid: i32, pub uid: u32, pub resp: i32 }
+@derive(Copy) pub struct Usage { pub cpu_ns: u64, pub resident: u64, pub footprint: u64 }
+@derive(Copy) pub struct Socket { pub tcp: bool, pub state: u32, pub local: Addr, pub lport: u32, pub remote: Addr, pub rport: u32 }
+/// One open descriptor that matters to us.
+pub enum Open { File(str), Socket(Socket) }
+
+fn u16_be(b: [u8], at: u64) -> u32 { b[at].to_u32() * 256 + b[at + 1].to_u32() }
+fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+fn u64_at(b: [u8], at: u64) -> u64 { u32_at(b, at).to_u64() | (u32_at(b, at + 4).to_u64() << 32) }
+/// The NUL-terminated text at `off`.
+fn text_at(b: [u8], off: u64) -> str {
+    let end = off
+    while end < b.len() && b[end] != 0 { end += 1 }
+    std.text.from_utf8_lossy(b[off..end])
+}
+
+/// `proc_bsdshortinfo`.
+pub fn read_row(pid: i32, b: [u8]) -> Option<Row> {
+    if b.len() < SHORT_BSD_SIZE { return .None }
+    .Some(Row { pid, ppid: u32_at(b, 4).to_i32(), uid: u32_at(b, 36), resp: -1 })
+}
+/// `proc_uniqidentifierinfo`: the process's unique id and its parent's.
+pub fn read_ids(b: [u8]) -> Option<(u64, u64)> { if b.len() < UNIQUE_ID_SIZE { .None } else { .Some((u64_at(b, 16), u64_at(b, 24))) } }
+/// `rusage_info_v4`. The record counts CPU in mach ticks of `tick_ns`.
+pub fn read_usage(b: [u8], tick_ns: f64) -> Option<Usage> { if b.len() < RUSAGE_SIZE { .None } else { .Some(Usage { cpu_ns: ((u64_at(b, 16) + u64_at(b, 24)).to_f64() * tick_ns).to_u64(), resident: u64_at(b, 64), footprint: u64_at(b, 72) }) } }
+/// `vnode_fdinfowithpath`: the path of a regular file.
+pub fn read_file(b: [u8]) -> Option<str> { if b.len() < VNODE_SIZE || u32_at(b, 160) != 1 { .None } else { .Some(text_at(b, 176)) } }
+/// `socket_fdinfo`: TCP, and UDP without a state. Other kinds of socket have no address.
+pub fn read_socket(b: [u8]) -> Option<Socket> {
+    if b.len() < SOCKET_SIZE { return .None }
+    let kind = u32_at(b, 256)
+    if kind != 1 && kind != 2 { return .None }
+    let v4 = (b[288] & 1) != 0
+    let (remote, local) = if v4 { (Addr.from_bytes(b[308..312]), Addr.from_bytes(b[324..328])) } else { (Addr.from_bytes(b[296..312]), Addr.from_bytes(b[312..328])) }
+    .Some(Socket { tcp: kind == 2, state: if kind == 2 { u32_at(b, 344) } else { 0 }, local, lport: u16_be(b, 268), remote, rport: u16_be(b, 264) })
+}
+
+/// Buffers and addresses that are reused for every call.
+pub struct Reader { pids: Vec<i32>, fds: std.bytes.Bytes, buf: std.bytes.Bytes, responsible: u64, tick_ns: f64, pub uid: u32 }
+
+pub fn Reader.new() -> Reader needs { Kernel } {
     let tb: [u32; 2] = [1, 1]
-    let _ = Proc.timebase(mut tb)
-    tb[0].to_f64() / tb[1].to_f64()
+    let _ = Kernel.timebase(mut tb)
+    Reader { pids: Vec.filled<i32>(8192, 0), fds: std.bytes.Bytes.zeroed(8 * 1024), buf: std.bytes.Bytes.zeroed(PATH_SIZE), responsible: Kernel.find(ANYWHERE, c"responsibility_get_pid_responsible_for_pid"), tick_ns: tb[0].to_f64() / tb[1].to_f64(), uid: Kernel.uid() }
 }
 
-test "ticks are positive" { provide { Proc } { assert tick_ns() > 0.0 } }
+/// False on a macOS that no longer has the private call. Helpers started by launchd are then not found.
+pub fn Reader.knows_helpers(r: Reader) -> bool { r.responsible != 0 }
+
+/// The part of the buffer that `flavor` filled, empty when the kernel refused.
+fn Reader.info(mut r: Reader, pid: i32, flavor: i32, size: u64) -> [u8] needs { Kernel } {
+    let got = Kernel.pidinfo(pid, flavor, 0, mut r.buf.slice_mut(0, size), size.to_i32())
+    r.buf.view_of()[0..if got == size.to_i32() { size } else { 0 }]
+}
+
+pub fn Reader.ids(mut r: Reader, pid: i32) -> Option<(u64, u64)> needs { Kernel } { read_ids(r.info(pid, UNIQUE_ID, UNIQUE_ID_SIZE)) }
+
+/// Every process with its parent and the process macOS holds responsible. Works for all users.
+pub fn Reader.table(mut r: Reader, mut out: Vec<Row>) needs { Kernel, std.Unsafe } {
+    out.clear()
+    let bytes = (r.pids.len() * 4).to_i32()
+    let n = Kernel.listallpids(mut r.pids, bytes)
+    if n <= 0 { return }
+    for i in 0..std.num.min(n.to_u64(), r.pids.len()) {
+        let pid = r.pids[i]
+        if read_row(pid, r.info(pid, SHORT_BSD, SHORT_BSD_SIZE)) is .Some(row) {
+            out.push(Row { resp: if r.responsible == 0 { -1 } else { Kernel.responsible(r.responsible, pid) }, ..row })
+        }
+    }
+    // A full list may have been cut. The next pass has room.
+    if n.to_u64() >= r.pids.len() { r.pids = Vec.filled<i32>(r.pids.len() * 2, 0) }
+}
+
+/// CPU nanoseconds with resident and footprint bytes. `None` for other users' processes.
+pub fn Reader.usage(mut r: Reader, pid: i32) -> Option<Usage> needs { Kernel } {
+    if Kernel.rusage(pid, RUSAGE_V4, mut r.buf.slice_mut(0, RUSAGE_SIZE)) != 0 { return .None }
+    read_usage(r.buf.view_of()[0..RUSAGE_SIZE], r.tick_ns)
+}
+
+/// Where the program is on disk. Works for all users.
+pub fn Reader.path(mut r: Reader, pid: i32) -> str needs { Kernel } {
+    let n = Kernel.pidpath(pid, mut r.buf.slice_mut(0, PATH_SIZE), PATH_SIZE.to_u32())
+    if n > 0 { text_at(r.buf.view_of(), 0) } else { "" }
+}
+
+/// Regular files and internet sockets that `pid` has open, newest descriptor first.
+pub fn Reader.open(mut r: Reader, pid: i32) -> Vec<Open> needs { Kernel } {
+    let out: Vec<Open> = []
+    let got: u64 = 0
+    while true {
+        let room = r.fds.len()
+        let n = Kernel.pidinfo(pid, LIST_FDS, 0, mut r.fds.slice_mut(0, room), room.to_i32())
+        if n <= 0 { return out }
+        got = n.to_u64()
+        if got < room { break }
+        r.fds.resize(room * 2, 0)
+    }
+    let n = got / 8
+    for k in 0..n {
+        let at = (n - 1 - k) * 8
+        let fd = u32_at(r.fds.view_of(), at).to_i32()
+        let kind = u32_at(r.fds.view_of(), at + 4)
+        if kind == KIND_VNODE { if read_file(r.fd_info(pid, fd, FD_VNODE_PATH, VNODE_SIZE)) is .Some(path) { out.push(Open.File(path)) } }
+        if kind == KIND_SOCKET { if read_socket(r.fd_info(pid, fd, FD_SOCKET, SOCKET_SIZE)) is .Some(s) { out.push(Open.Socket(s)) } }
+    }
+    out
+}
+
+fn Reader.fd_info(mut r: Reader, pid: i32, fd: i32, flavor: i32, size: u64) -> [u8] needs { Kernel } {
+    let got = Kernel.pidfdinfo(pid, fd, flavor, mut r.buf.slice_mut(0, size), size.to_i32())
+    r.buf.view_of()[0..if got == size.to_i32() { size } else { 0 }]
+}

@@ -1,0 +1,30 @@
+namespace vitals
+
+const TABLE: str = "# made 2026-01-02\n198.51.100.0/24\tWide\n198.51.100.64/26\tNarrow\n203.0.113.9/32\tOne host\n0.0.0.0/0\tEverything\n8.0.0.0/7\tToo wide\n2001:db8::/32\tSix wide\n2001:db8:1::/48\tSix narrow\nnonsense\n"
+
+fn name_of(r: Ranges, s: str) -> str { match r.find(ip(s)) { .Some(n) => n, .None => "-" } }
+
+test "the longest prefix wins" {
+    let r = Ranges.parse(TABLE)
+    assert r.made == "2026-01-02"
+    assert name_of(r, "198.51.100.1") == "Wide"
+    assert name_of(r, "198.51.100.64") == "Narrow"
+    assert name_of(r, "198.51.100.127") == "Narrow"
+    assert name_of(r, "198.51.100.128") == "Wide"
+    assert name_of(r, "203.0.113.9") == "One host"
+    assert name_of(r, "203.0.113.10") == "-"
+    assert name_of(r, "2001:db8:1::5") == "Six narrow"
+    assert name_of(r, "2001:db8:2::5") == "Six wide"
+    assert name_of(r, "2001:db9::5") == "-"
+}
+
+test "a range that is too wide is refused" { assert name_of(Ranges.parse(TABLE), "8.8.8.8") == "-" }
+
+test "local facts come before the table" {
+    let r = Ranges.parse("10.0.0.0/8\tWrong\n")
+    assert r.label(ip("127.0.0.1"), "helper") == model.Label.ThisMac("helper")
+    assert r.label(ip("::1"), "") == model.Label.ThisMac("")
+    for s in ["10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.1.1", "fe80::1", "fd00::1", "224.0.0.251"] { assert r.label(ip(s), "") == model.Label.YourNetwork }
+    for s in ["172.32.0.1", "11.0.0.1", "100.128.0.1", "2001:db8::1"] { assert r.label(ip(s), "") == model.Label.Bare }
+    for s in ["100.64.0.1", "100.127.255.255", "fd7a:115c:a1e0::5"] { assert r.label(ip(s), "") == model.Label.Overlay }
+}

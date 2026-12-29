@@ -40,6 +40,7 @@ pub extern service Kit {
     @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Obj
     @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
     @objc("mainBundle") fn main_bundle(c: Obj) -> Obj
+    @objc("resourcePath") fn resource_path(b: Obj) -> Obj
     @objc("bundleIdentifier") fn bundle_id(o: Obj) -> Option<Obj>
 }
 

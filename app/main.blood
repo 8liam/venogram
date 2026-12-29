@@ -1,28 +1,62 @@
 /// Start-up and the event loop.
 namespace venogram
 
-/// The value after `flag`, if it was given.
-fn option(args: Vec<str>, flag: str) -> Option<str> {
-    for i in 0..args.len() { if args[i] == flag && i + 1 < args.len() { return .Some(args[i + 1].clone()) } }
-    .None
+/// Seconds that a dump watches before it writes, when `--seconds` is not given. nettop needs two samples for a rate.
+const DUMP_SECONDS: f64 = 3.0
+
+/// Watches one process without a glass and writes what was seen.
+fn dump(opts: Options, table: str, orders: std.sync.Channel<model.Order>, snapshots: std.sync.Channel<model.Snapshot>) -> bool needs { Os, vitals.Kernel, std.Unsafe, std.sys.Fs, std.sys.Clock } {
+    let _ = orders.try_send(.Watch(opts.pid))
+    let until = Os.now() + if opts.seconds > 0.0 { opts.seconds } else { DUMP_SECONDS }
+    let last: Option<model.Snapshot> = .None
+    while Os.now() < until {
+        while snapshots.try_recv() is .Ok(s) { last = .Some(move s) }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    let .Some(s) = last else { return false }
+    try { std.sys.write_text(opts.out, vitals.dump(opts.pid, s, table))?; true } catch { std.sys.IoError { .. } => false }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, Kit, Rt, Os } {
-        let args = std.os.args()
-        let log = option(args, "--log") ?? ""
-        let secs = std.num.parse_f64(option(args, "--seconds") ?? "0") ?? 0.0
+    provide { std.Unsafe } { provide { std.sys.Host, Kit, Rt, Os, std.tasks.PoolTasks, vitals.Kernel } {
+        let opts = Options.read(std.os.args())
         let app = Kit.shared_app(Kit.c_app())
         let _ = Kit.set_policy(app, 1)
         Kit.finish_launching(app)
         let start = Os.now()
-        while secs == 0.0 || Os.now() - start < secs {
-            let p = Rt.pool_push()
-            if Kit.next_event(app, std.u64.MAX, Kit.soon(Kit.c_date(), if secs == 0.0 { 3600.0 } else { secs }), ns("kCFRunLoopDefaultMode"), true) is .Some(e) { Kit.send_event(app, e) }
-            Rt.pool_pop(p)
+        let resources = Kit.utf8(Kit.resource_path(Kit.main_bundle(Kit.c_bundle()))).to_str() ?? ""
+        let table = std.sys.Fs.read_text("$resources/ranges.tsv") ?? ""
+        let orders: std.sync.Channel<model.Order> = std.sync.Channel.new<model.Order>(8)
+        let flow_orders: std.sync.Channel<vitals.FlowOrder> = std.sync.Channel.new<vitals.FlowOrder>(8)
+        let flow_samples: std.sync.Channel<vitals.FlowSample> = std.sync.Channel.new<vitals.FlowSample>(2)
+        let snapshots: std.sync.Channel<model.Snapshot> = std.sync.Channel.new<model.Snapshot>(2)
+        let (to_flows, from_flows, to_main) = (flow_orders.sink(), flow_samples.sink(), snapshots.sink())
+        let ok = scope {
+            let flows = fork { provide { pty.PtySys, std.os.Libc } { vitals.read_flows(flow_orders, from_flows) } }
+            let sampler = fork { vitals.sample(orders, to_flows, flow_samples, to_main, table) }
+            let ok = true
+            if opts.mode == Mode.Dump { ok = dump(opts, table, orders, snapshots) } else {
+                while opts.seconds == 0.0 || Os.now() - start < opts.seconds {
+                    let p = Rt.pool_push()
+                    if Kit.next_event(app, std.u64.MAX, Kit.soon(Kit.c_date(), if opts.seconds == 0.0 { 3600.0 } else { opts.seconds }), ns("kCFRunLoopDefaultMode"), true) is .Some(e) { Kit.send_event(app, e) }
+                    Rt.pool_pop(p)
+                }
+            }
+            let _ = orders.send(.Quit)
+            std.tasks.Task.join_ok(move sampler)
+            std.tasks.Task.join_ok(move flows)
+            ok
         }
-        if log.is_empty() { return 0 }
-        try { std.sys.write_text(log, "screen=${Os.screen_ok()} ax=${Os.ax_ok()} listen=${Os.listen_ok()}\n")? } catch { std.sys.IoError { .. } => return 7 }
+        std.sync.Sink.release(move from_flows)
+        std.sync.Sink.release(move to_flows)
+        std.sync.Sink.release(move to_main)
+        std.sync.Channel.release(move orders)
+        std.sync.Channel.release(move flow_orders)
+        std.sync.Channel.release(move flow_samples)
+        std.sync.Channel.release(move snapshots)
+        if !ok { return 3 }
+        if opts.log.is_empty() { return 0 }
+        try { std.sys.write_text(opts.log, "screen=${Os.screen_ok()} ax=${Os.ax_ok()} listen=${Os.listen_ok()}\n")? } catch { std.sys.IoError { .. } => return 7 }
         0
-    }
+    } }
 }

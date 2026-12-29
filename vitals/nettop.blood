@@ -1,0 +1,114 @@
+/// Connections and byte counts from `/usr/bin/nettop`, which sees what libproc and lsof cannot: flows made through
+/// Apple's networking stack. It runs on a pseudo-terminal, because on a pipe its output comes in 16 KB blocks.
+namespace vitals
+
+@derive(Copy, Eq, Show) pub enum Proto { Tcp, Udp, Quic }
+pub fn Proto.name(p: Proto) -> str { match p { .Tcp => "TCP", .Udp => "UDP", .Quic => "QUIC" } }
+
+/// One connection. `rx` and `tx` are running totals.
+@derive(Copy) pub struct Flow { pub pid: i32, pub proto: Proto, pub local: Addr, pub lport: u32, pub remote: Addr, pub rport: u32, pub rx: u64, pub tx: u64 }
+
+const PROGRAM: str = "/usr/bin/nettop"
+const HEADER: str = ",interface,state,bytes_in,bytes_out,"
+/// Samples start with a header. When nothing more comes for this long, the sample is complete.
+const QUIET_MS: i64 = 40
+/// How long one wait for the next sample may keep an order waiting.
+const POLL_MS: i64 = 250
+/// nettop answers within 0.3 s. Without a header after this long, its format has changed.
+const PATIENCE_NS: u64 = 4_000_000_000
+
+/// What the parser carries from line to line.
+pub struct Parser { pid: i32, pub started: bool, pub strange: bool, pub flows: Vec<Flow> }
+pub fn Parser.new() -> Parser { Parser { pid: 0, started: false, strange: false, flows: [] } }
+
+/// Address and port. IPv4 has a colon before the port, IPv6 a dot. Listening ends show `*`.
+fn endpoint(s: str, mark: u8) -> Option<(Addr, u32)> {
+    let cut = s.len()
+    while cut > 0 && s.byte(cut - 1) != mark { cut -= 1 }
+    if cut < 2 { return .None }
+    let port = (std.num.parse_u64(s[cut..].clone()) ?? { return .None }).to_u32()
+    .Some((Addr.parse(s[0..cut - 1].clone())?, port))
+}
+
+/// Takes one line. A process row is `name.PID,,,rx,tx,`, a flow row is `tcp4 LOCAL<->REMOTE,interface,state,rx,tx,`.
+/// Names can hold dots, spaces and commas, so the pid is what follows the last dot of what comes before `,,,`.
+pub fn Parser.take(mut p: Parser, line: str) {
+    if line.starts_with(",") {
+        p.started = true
+        p.strange = line.trim() != HEADER
+        p.pid = 0
+        p.flows.clear()
+        return
+    }
+    let c = line.split(",")
+    if c.len() < 5 { return }
+    let proto: Proto = if c[0].starts_with("tcp") { .Tcp } else if c[0].starts_with("udp") { .Udp } else { .Quic }
+    if !c[0].contains("<->") || !(c[0].starts_with("tcp") || c[0].starts_with("udp") || c[0].starts_with("quic")) {
+        let end = line.find(",,,") ?? { return }
+        let dot = end
+        while dot > 0 && line.byte(dot - 1) != '.' { dot -= 1 }
+        p.pid = (std.num.parse_u64(line[dot..end].clone()) ?? 0).to_i32()
+        return
+    }
+    if p.pid == 0 { return }
+    // Datagram flows have no state. Anything else that is not established is opening, closing or listening.
+    let state = c[2].trim()
+    if state != "Established" && !state.is_empty() { return }
+    let space = c[0].find(" ") ?? { return }
+    let mark: u8 = if c[0][0..space].ends_with("6") { '.' } else { ':' }
+    let ends = c[0][space + 1..].clone().split("<->")
+    if ends.len() != 2 { return }
+    let .Some((local, lport)) = endpoint(ends[0].trim(), mark) else { return }
+    let .Some((remote, rport)) = endpoint(ends[1].trim(), mark) else { return }
+    p.flows.push(Flow { pid: p.pid, proto, local, lport, remote, rport, rx: std.num.parse_u64(c[3]) ?? 0, tx: std.num.parse_u64(c[4]) ?? 0 })
+}
+
+/// What the sampler tells the reader.
+@derive(Copy) pub enum FlowOrder { Start, Stop }
+/// What the reader answers. `Limited` means nettop is missing, stopped or speaks another format.
+pub enum FlowSample { Flows(u64, Vec<Flow>), Limited }
+
+/// Runs nettop between `Start` and `Stop`. Returns when the orders channel is closed.
+pub fn read_flows(orders: std.sync.Channel<FlowOrder>, out: std.sync.Sink<FlowSample>) needs { pty.PtySys, std.os.Libc } {
+    loop {
+        let order = orders.recv() ?? { return }
+        if order is .Start {
+            let ok = try { stream(orders, out)? } catch { std.sys.IoError { .. } => false }
+            if !ok { let _ = out.send(FlowSample.Limited) }
+        }
+    }
+}
+
+/// Streams until an order or the end of the channel. False when nettop cannot be used.
+fn stream(orders: std.sync.Channel<FlowOrder>, out: std.sync.Sink<FlowSample>) -> bool needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let args: Vec<str> = ["-L", "0", "-n", "-x", "-s", "1", "-J", "interface,state,bytes_in,bytes_out"]
+    let p = pty.Pty.spawn(PROGRAM, args, pty.SpawnOptions.new(pty.WinSize.new(50, 400)))?
+    let bytes = std.bytes.Bytes.new()
+    let parser = Parser.new()
+    let begun = std.perf.now_ns()
+    let filling = false
+    let ok = true
+    while true {
+        match orders.try_recv() {
+            .Ok(.Stop) | .Err(.Closed) => break,
+            .Ok(.Start) | .Err(.Empty) => (),
+        }
+        let n = p.read_within(mut bytes, std.time.millis(if filling { QUIET_MS } else { POLL_MS })) catch { std.sys.IoError { .. } => { ok = false; break } }
+        if n == 0 {
+            if filling { filling = false; let _ = out.try_send(FlowSample.Flows(std.perf.now_ns(), parser.flows.clone())) }
+            if p.is_eof() || (!parser.started && std.perf.now_ns() - begun > PATIENCE_NS) { ok = false; break }
+            continue
+        }
+        while true {
+            let len = bytes.len()
+            let end = std.bytes.find_byte(bytes.view_of(), 0, len, '\n')
+            if end >= len { break }
+            parser.take(std.text.from_utf8_lossy(bytes.view_of()[0..end]))
+            bytes.consume(end + 1)
+        }
+        filling = parser.started
+        if parser.strange { ok = false; break }
+    }
+    let _ = pty.Pty.kill_and_close(move p)
+    ok
+}
