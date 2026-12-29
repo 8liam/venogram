@@ -93,7 +93,7 @@ fn stream(orders: std.sync.Channel<FlowOrder>, out: std.sync.Sink<FlowSample>) -
             .Ok(.Stop) | .Err(.Closed) => break,
             .Ok(.Start) | .Err(.Empty) => (),
         }
-        let n = p.read_within(mut bytes, std.time.millis(if filling { QUIET_MS } else { POLL_MS })) catch { std.sys.IoError { .. } => { ok = false; break } }
+        let n = p.read_within(mut bytes, std.time.millis(if filling { QUIET_MS } else { POLL_MS })) catch { std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.TimedOut { 0 } else { ok = false; break } }
         if n == 0 {
             if filling { filling = false; let _ = out.try_send(FlowSample.Flows(std.perf.now_ns(), parser.flows.clone())) }
             if p.is_eof() || (!parser.started && std.perf.now_ns() - begun > PATIENCE_NS) { ok = false; break }
