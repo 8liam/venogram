@@ -1,0 +1,15 @@
+/// libproc bindings.
+namespace vitals
+
+pub extern service Proc {
+    fn timebase(@ptr mut out: [u32]) -> i32 = "mach_timebase_info"
+}
+
+/// Nanoseconds in one tick of the kernel's CPU clock.
+pub fn tick_ns() -> f64 needs { Proc } {
+    let tb: [u32; 2] = [1, 1]
+    let _ = Proc.timebase(mut tb)
+    tb[0].to_f64() / tb[1].to_f64()
+}
+
+test "ticks are positive" { provide { Proc } { assert tick_ns() > 0.0 } }

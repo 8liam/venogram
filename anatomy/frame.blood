@@ -1,0 +1,7 @@
+namespace anatomy
+
+/// One instance for the graphics card. What the 16 numbers mean depends on the pipeline, see app/shader.blood.
+@derive(Copy) @repr(C) pub struct Inst { pub v: [f32; 16] }
+
+/// Everything to draw in one frame.
+pub struct Frame { pub links: Vec<Inst>, pub dots: Vec<Inst>, pub words: Vec<Inst>, pub icon: Vec<Inst> }

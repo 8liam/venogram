@@ -1,0 +1,60 @@
+/// Raw system calls shared by the whole app: the Objective-C run time, AppKit basics and the wake event.
+/// `Obj` is a plain unowned pointer. Long lived objects are made once and kept for the process. Objects made
+/// for one frame live in that frame's autorelease pool.
+namespace venogram
+
+@derive(Copy, Eq) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct Sel { priv raw: u64 }
+@derive(Copy) @repr(C) pub struct Pt { pub x: f64, pub y: f64 }
+@derive(Copy) @repr(C) pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+@derive(Copy) @repr(C) pub struct Rusage { pub v: [i64; 18] }
+
+pub extern service Rt {
+    fn cls(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(t: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: Obj) -> Option<Obj> = "objc_retain"
+    fn release(o: Obj) = "objc_release"
+    fn getrusage(who: i32, mut r: Rusage) -> i32 = "getrusage"
+}
+
+pub extern service Os {
+    fn screen_ok() -> bool = "CGPreflightScreenCaptureAccess"
+    fn ax_ok() -> bool = "AXIsProcessTrusted"
+    fn listen_ok() -> bool = "CGPreflightListenEventAccess"
+    fn now() -> f64 = "CACurrentMediaTime"
+}
+
+pub extern service Kit {
+    @objc_class("NSApplication") fn c_app() -> Obj
+    @objc_class("NSString") fn c_string() -> Obj
+    @objc_class("NSDate") fn c_date() -> Obj
+    @objc_class("NSBundle") fn c_bundle() -> Obj
+    @objc("sharedApplication") fn shared_app(c: Obj) -> Obj
+    @objc("setActivationPolicy:") fn set_policy(a: Obj, p: i64) -> bool
+    @objc("finishLaunching") fn finish_launching(a: Obj)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, deq: bool) -> Option<Obj>
+    @objc("sendEvent:") fn send_event(a: Obj, e: Obj)
+    @objc("dateWithTimeIntervalSinceNow:") fn soon(c: Obj, s: f64) -> Obj
+    @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
+    @objc("mainBundle") fn main_bundle(c: Obj) -> Obj
+    @objc("bundleIdentifier") fn bundle_id(o: Obj) -> Option<Obj>
+}
+
+/// An autoreleased `NSString`.
+pub fn ns(s: str) -> Obj needs { Kit } {
+    provide { std.mem.Arena } {
+        let c = try { std.ffi.CStr.from_str(s)? } catch { std.Malformed { .. } => std.ffi.cstr_static("") }
+        Kit.string(Kit.c_string(), c)
+    }
+}
+
+/// User and system CPU time of this process in seconds.
+pub fn cpu_seconds() -> f64 needs { Rt } {
+    let r = Rusage { v: [0; 18] }
+    let _ = Rt.getrusage(0, mut r)
+    // tv_usec is 32 bits with 32 bits of padding.
+    r.v[0].to_f64() + r.v[2].to_f64() + ((r.v[1] & 0xFFFFFFFF) + (r.v[3] & 0xFFFFFFFF)).to_f64() / 1000000.0
+}

@@ -7,6 +7,7 @@ One process, three threads while the glass is open, none busy while it is shut. 
 A Blood workspace with five members. This layout was checked, tested and built with Blood 0.0.26 before being written down.
 
 ```
+package.blood          names venogram.main as the program that ships. No sources, not a member
 workspace.blood        members: app, anatomy, vitals, model, lab. toolchain: "0.0.26"
 model/                 plain types shared by the others. No access to anything
 vitals/                libproc, nettop, names. Knows nothing of drawing

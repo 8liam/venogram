@@ -1,0 +1,9 @@
+/// Tools for building and judging the app: `lab look`, `lab sounds DIR`.
+namespace lab
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        std.sys.Stdio.eprintln("usage: lab look | lab sounds DIR")
+        2
+    }
+}

@@ -1,0 +1,31 @@
+/// What the sampler knows about one app at one moment, and what the main thread asks of it.
+namespace model
+
+/// Why a process is in the picture.
+@derive(Copy, Eq, Show) pub enum Link { Root, Child, Responsible }
+
+/// Who a server is, as far as local facts can say.
+@derive(Eq) pub enum Label {
+    /// The process at the other end of a loopback connection, empty until it is known.
+    ThisMac(str),
+    YourNetwork,
+    Overlay,
+    /// Whoever publishes the range the address is in, such as "Amazon AWS".
+    Network(str),
+    Bare,
+}
+
+/// Things the glass has to say in words.
+@derive(Copy, Eq) pub enum Note { SystemOwned, Gone, FlowsLimited, HelpersElsewhere }
+
+/// `id` and `parent` are the kernel's unique process ids, because pids are reused. `cpu` is a share of one core.
+pub struct Proc { pub id: u64, pub parent: u64, pub pid: i32, pub name: str, pub path: str, pub link: Link, pub readable: bool, pub cpu: f64, pub memory: u64 }
+/// `quiet` marks files that are counted and not drawn.
+pub struct File { pub id: u64, pub owner: u64, pub name: str, pub folder: str, pub path: str, pub quiet: bool }
+/// `count` connections from one process to one address and port. `sent` and `got` are bytes a second.
+pub struct Server { pub id: u64, pub owner: u64, pub label: Label, pub address: str, pub port: u32, pub proto: str, pub count: u32, pub sent: f64, pub got: f64 }
+/// `flows_ready` is false until rates are known.
+pub struct Snapshot { pub target: i32, pub seq: u64, pub at_ns: u64, pub flows_ready: bool, pub procs: Vec<Proc>, pub files: Vec<File>, pub servers: Vec<Server>, pub notes: Vec<Note> }
+
+/// Orders from the main thread to the sampler.
+@derive(Copy) pub enum Order { Watch(i32), Rest, Quit }

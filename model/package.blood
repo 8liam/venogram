@@ -1,0 +1,2 @@
+/// Plain types shared by the other packages. No access to anything.
+Package { name: "model", caps: [] }

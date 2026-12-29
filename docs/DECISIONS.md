@@ -89,3 +89,11 @@ Considered: one package. The scene layout and the parsers are pure, so they get 
 ## 22. Shown as "macOS does not share this", never as zero
 
 Considered: hiding items that cannot be read. A system process with no numbers looks idle if the glass prints 0. The glass states the reason instead.
+
+## 23. A root package that only names the entry
+
+Considered: no root `package.blood`, as ARCHITECTURE.md had it. Blood refuses `std.sys.Host` to a program whose package another member depends on, and `lab` depends on `app`. A two-line `package.blood` at the root with `entry: "venogram.main"` lifts that. It has no sources and is not a member.
+
+## 24. One person builds all of it
+
+Considered: two helper agents for the data engine and the anatomy, which the handover allows. The interfaces were already settled in one head, and builds and the screen are shared, so helpers would mostly wait.

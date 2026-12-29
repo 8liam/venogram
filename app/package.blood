@@ -1,0 +1,22 @@
+/// The app: AppKit, Core Animation, Metal, Core Text, AVFoundation, input, menu and settings.
+Package {
+    name: "venogram"
+    version: "0.1.0"
+    entry: "venogram.main"
+    deps: [
+        Dep { name: "model", source: .Path { path: "../model" } }
+        Dep { name: "anatomy", source: .Path { path: "../anatomy" } }
+        Dep { name: "vitals", source: .Path { path: "../vitals" }, allow_ffi: true }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "AXIsProcessTrusted", "bundleIdentifier", "CACurrentMediaTime", "CGPreflightListenEventAccess", "CGPreflightScreenCaptureAccess",
+            "dateWithTimeIntervalSinceNow:", "finishLaunching", "getrusage", "mainBundle", "nextEventMatchingMask:untilDate:inMode:dequeue:",
+            "NSApplication", "NSBundle", "NSDate", "NSString", "objc_autoreleasePoolPop", "objc_autoreleasePoolPush", "objc_getClass", "objc_release",
+            "objc_retain", "sel_registerName", "sendEvent:", "setActivationPolicy:", "sharedApplication", "stringWithUTF8String:", "UTF8String",
+        ]
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "Metal", "CoreGraphics", "ApplicationServices", "Foundation", "AVFoundation", "CoreMedia", "CoreVideo", "AudioToolbox"] }
+    }
+}

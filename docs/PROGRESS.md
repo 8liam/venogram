@@ -2,7 +2,8 @@
 
 - Phase: 3, build
 - Last finished: research gate. The orchestrator read every document and reran the main spikes: 530 of 530 frames on time with the sampler and `nettop` running, all three permissions false, one opening from a hold, none from a tap or typing
-- Next: task 1 in [HANDOVER.md](HANDOVER.md)
+- Task 1, skeleton: done. A fresh clone builds with `scripts/build.sh`, the bundle opens, logs all three grants as false and exits 0
+- Next: task 2 in [HANDOVER.md](HANDOVER.md)
 - Open problems: the hold key has only been tested with posted events, never a physical press
 
 ## Added by the human after launch

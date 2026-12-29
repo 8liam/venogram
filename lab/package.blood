@@ -1,0 +1,10 @@
+/// Not shipped. Judges the look with a fixed frame, and makes the sounds at build time.
+Package {
+    name: "lab"
+    entry: "lab.main"
+    deps: [
+        Dep { name: "venogram", source: .Path { path: "../app" }, allow_ffi: true }
+        Dep { name: "anatomy", source: .Path { path: "../anatomy" } }
+        Dep { name: "model", source: .Path { path: "../model" } }
+    ]
+}

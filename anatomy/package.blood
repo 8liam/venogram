@@ -1,0 +1,6 @@
+/// Places, motion and instances from snapshots. Pure: no access to anything.
+Package {
+    name: "anatomy"
+    caps: []
+    deps: [Dep { name: "model", source: .Path { path: "../model" } }]
+}

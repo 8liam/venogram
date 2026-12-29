@@ -1,0 +1,2 @@
+/// Names the program the workspace ships. Blood grants the whole machine only to this entry.
+Package { name: "root", entry: "venogram.main" }

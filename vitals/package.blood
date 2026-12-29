@@ -1,0 +1,12 @@
+/// Reads processes, files and connections from the kernel and from nettop. Knows nothing of drawing.
+Package {
+    name: "vitals"
+    deps: [
+        Dep { name: "model", source: .Path { path: "../model" } }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi { symbols: [
+        "proc_listallpids", "proc_pidinfo", "proc_pidfdinfo", "proc_pidpath", "proc_pid_rusage",
+        "mach_timebase_info", "getuid", "dlsym", "@indirect",
+    ] }
+}
