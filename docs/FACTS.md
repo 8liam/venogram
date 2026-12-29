@@ -48,7 +48,7 @@ When another program keeps the GPU at 100 percent, every window on the Mac is dr
 - It looks about twice a second. Files and connections that come and go between two looks are missed.
 - It shows where an app connects, never what it sends.
 - macOS shares little about system processes. The glass says so and prints no number for them.
-- About a quarter of servers show as a bare address: 30 of 112 popular services in our test. Names come from a table of published address ranges, made on the date that the menu shows. Nothing is looked up online.
+- About a quarter of servers show as a bare address: 30 of 112 popular services in our test. Names come from a table of published address ranges, made on the date shown by "What Venogram can see" in the menu. Nothing is looked up online.
 - A name such as `Amazon AWS network` says who owns the address, not which service answers there.
 - The glass effect, the hidden pointer, the search for helpers and `nettop`'s output are private or undocumented parts of macOS that may change. If the glass effect is missing, a plain dark film is drawn. If `nettop` changes, the glass says that some connections cannot be seen.
 - Clips show the anatomy on a dark background and never the window behind the glass.
@@ -70,7 +70,7 @@ The real app over test windows. The glass shows real data about the test app, `S
 
 | File | Shows |
 |---|---|
-| [evidence/app-glass.png](evidence/app-glass.png) | The glass over a document: three helpers, four files, four servers. The best single picture |
+| [evidence/app-glass.png](evidence/app-glass.png) | The glass over a document: four processes besides the app, four files, four servers. The best single picture |
 | [evidence/app-new-file.png](evidence/app-new-file.png) | The moment a file is opened: its node flashes white |
 | [evidence/app-card.png](evidence/app-card.png) | Frozen, with the card of a server |
 | [evidence/app-dark.png](evidence/app-dark.png) | Over a dark terminal window, an app with no connections |
@@ -83,7 +83,7 @@ To make more: [DEMO.md](DEMO.md) explains the stage.
 
 ## Test hooks
 
-`--log FILE`, `--seconds N`, `--orbit`, `--at X Y`, `--tour`, `--pid PID`, `--fallback`, `--split`, `--reduced`, `--quiet`, `--clip FILE`, `--icon FILE`, `--dump FILE`, `--pick TAGS`, `--folder DIR` and `--stall` are arguments of the app. [ARCHITECTURE.md](ARCHITECTURE.md#test-hooks) says what each does. None of them shows invented data, and the log holds counts, timings and pids only.
+`--log FILE`, `--seconds N`, `--orbit`, `--at X Y`, `--tour`, `--pid PID`, `--fallback`, `--split`, `--unplug`, `--reduced`, `--quiet`, `--clip FILE`, `--icon FILE`, `--dump FILE`, `--pick TAGS`, `--folder DIR` and `--stall` are arguments of the app. [ARCHITECTURE.md](ARCHITECTURE.md#test-hooks) says what each does. None of them shows invented data, and the log holds counts, timings and pids only.
 
 - `scripts/test.sh`: all unit tests and type checks.
 - `scripts/check-data.sh`: compares with `lsof` and `ps`.

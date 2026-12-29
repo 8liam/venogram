@@ -183,7 +183,7 @@ None of ours. The only C in the build is `pty.c` inside Blood's `pty` package. I
 
 ## Test hooks
 
-Arguments for checks, documented in the README's development section. They never show synthetic data.
+Arguments for checks. The README's development section links here. They never show synthetic data.
 
 | Argument | Effect |
 |---|---|
