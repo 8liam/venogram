@@ -1,0 +1,62 @@
+/// Reads per-flow byte counts, including user-space TCP and QUIC, from `/usr/bin/nettop`.
+/// nettop is Apple-signed and holds `com.apple.private.network.statistics`; we cannot. It runs on
+/// a pseudo-terminal because its output is block-buffered (16 KiB) on a pipe.
+namespace vndata
+
+pub struct Flow { pid: i32, proto: str, remote: str, state: str, rx: u64, tx: u64 }
+
+/// The pid at the end of `name.1234` (names can contain dots and spaces).
+priv fn owner_pid(s: str) -> Option<i32> {
+    let parts: Vec<str> = s.split(".")
+    if parts.len() < 2 { return .None }
+    .Some((std.num.parse_u64(parts[parts.len() - 1]) ?? { return .None }).to_i32())
+}
+
+/// Parses one sample. `cur` carries the owning pid between lines.
+/// Rows: `name.pid,,,rx,tx,` then `tcp4 local<->remote,iface,state,rx,tx,`.
+pub fn parse_line(line: str, mut cur: i32) -> Option<Flow> {
+    let c: Vec<str> = line.split(",")
+    if c.len() < 5 { return .None }
+    let is_flow: bool = c[0].contains("<->") && (c[0].starts_with("tcp") || c[0].starts_with("udp") || c[0].starts_with("quic"))
+    if !is_flow {
+        if owner_pid(c[0]) is .Some(pid) { cur = pid }
+        return .None
+    }
+    let ends: Vec<str> = c[0].split("<->")
+    let head: Vec<str> = ends[0].split(" ")
+    .Some(Flow { pid: cur, proto: head[0].clone(), remote: ends[1].clone(), state: c[2].clone(), rx: std.num.parse_u64(c[3]) ?? 0, tx: std.num.parse_u64(c[4]) ?? 0 })
+}
+
+/// Streams for `secs` and prints counts per sample; with `pid` also that pid's flow kinds.
+pub fn flows(pid: i32, secs: u64) needs { pty.PtySys, std.os.Libc, std.sys.Stdio } fails { std.sys.IoError } {
+    let args: Vec<str> = ["-L", "0", "-n", "-x", "-s", "1", "-J", "interface,state,bytes_in,bytes_out"]
+    let p: pty.Pty = pty.Pty.spawn("/usr/bin/nettop", args, pty.SpawnOptions.new(pty.WinSize.new(50, 400)))?
+    let start: u64 = std.perf.now_ns()
+    let pending: std.bytes.Bytes = std.bytes.Bytes.new()
+    let cur: i32 = 0
+    let all: u64 = 0
+    let mine: str = ""
+    let samples: u64 = 0
+    while std.perf.now_ns() - start < secs * 1_000_000_000 {
+        let _ = p.read_within(mut pending, std.time.millis(200)) catch { std.sys.IoError { .. } => 0 }
+        while true {
+            let len: u64 = pending.len()
+            let end: u64 = std.bytes.find_byte(pending.view_of(), 0, len, '\n')
+            if end >= len { break }
+            let line: str = std.text.from_utf8_lossy(pending.view_of()[0..end])
+            pending.consume(end + 1)
+            if line.starts_with(",interface") {
+                if samples > 0 { std.sys.Stdio.write_out("sample $samples at_ms=${(std.perf.now_ns() - start) / 1_000_000} flows=$all pid_flows:$mine\n") catch { std.sys.IoError { .. } => () } }
+                samples += 1
+                all = 0
+                mine = ""
+                continue
+            }
+            if parse_line(line, mut cur) is .Some(f) {
+                all += 1
+                if f.pid == pid { mine.push(" ${f.proto}/${f.state.trim()}/rx${f.rx}/tx${f.tx}") }
+            }
+        }
+    }
+    let _ = pty.Pty.kill_and_close(move p)
+}

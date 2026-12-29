@@ -1,0 +1,12 @@
+/// Data spikes for Venogram: one snapshot, one poll benchmark, one user-space flow reader.
+Package {
+    name: "vndata"
+    src: "."
+    entry: "vndata.main"
+    deps: [Dep { name: "pty", source: .Blood, caps: [], allow_ffi: true }]
+    ffi: Ffi { symbols: [
+        "proc_listallpids", "proc_pidinfo", "proc_pidfdinfo", "proc_pidpath", "proc_pid_rusage",
+        "mach_timebase_info", "responsibility_get_pid_responsible_for_pid", "usleep", "getpid",
+        "inet_ntop",
+    ] }
+}

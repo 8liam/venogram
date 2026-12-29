@@ -1,0 +1,64 @@
+namespace vndata
+
+/// `snapshot PID [--show]`, `bench PID ROUNDS PAUSE_MS`, `flows PID SECONDS`.
+/// Without `--show` only counts are printed, so output is safe to paste.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let a: Vec<str> = std.os.args()
+    try {
+        if a.len() >= 2 && a[0] == "snapshot" { provide { ProcSys } { show(std.num.parse_u64(a[1])?.to_i32(), a.len() > 2)? }; return 0 }
+        if a.len() >= 4 && a[0] == "bench" { provide { ProcSys } { bench(std.num.parse_u64(a[1])?.to_i32(), std.num.parse_u64(a[2])?, std.num.parse_u64(a[3])?)? }; return 0 }
+        if a.len() >= 3 && a[0] == "flows" {
+            let pid: i32 = std.num.parse_u64(a[1])?.to_i32()
+            let secs: u64 = std.num.parse_u64(a[2])?
+            provide { pty.PtySys, std.os.Libc } { flows(pid, secs)? }
+            return 0
+        }
+        std.sys.Stdio.eprintln("usage: snapshot PID [--show] | bench PID ROUNDS PAUSE_MS | flows PID SECONDS")
+        2
+    } catch {
+        std.sys.IoError { .. } => 1,
+        std.Malformed { .. } | std.Overflow { .. } => 2,
+    }
+}
+
+fn show(root: i32, full: bool) needs { ProcSys, std.sys.Stdio } fails { std.sys.IoError } {
+    let s: Scratch = Scratch.new()
+    let snap: Snapshot = snapshot(mut s, root)
+    std.sys.Stdio.write_out("total\tprocs=${snap.procs.len()}\tfds=${snap.fds}\tfiles=${snap.files.len()}\tsockets=${snap.socks.len()}\tchannels=${snap.channels}\trefused=${snap.refused}\n")?
+    if !full { return }
+    for p in snap.procs { std.sys.Stdio.write_out("proc\t${p.pid}\t${p.ppid}\t${p.resp}\t${p.link}\t${p.cpu_ns}\t${p.rss}\t${p.footprint}\t${p.name}\n")? }
+    for f in snap.files { std.sys.Stdio.write_out("file\t${f.pid}\t${f.fd}\t${f.path}\n")? }
+    for k in snap.socks { std.sys.Stdio.write_out("sock\t${k.pid}\t${k.fd}\t${k.proto}\t${k.state}\t${k.local}\t${k.lport}\t${k.remote}\t${k.rport}\n")? }
+}
+
+/// Times the whole-machine table pass and the full snapshot, and reads our own CPU from rusage.
+fn bench(root: i32, rounds: u64, pause_ms: u64) needs { ProcSys, std.sys.Stdio } fails { std.sys.IoError } {
+    let s: Scratch = Scratch.new()
+    let tb: [u32; 2] = [1, 1]
+    let _ = ProcSys.timebase(mut tb)
+    let me: Proc = Proc { pid: ProcSys.getpid(), ppid: 0, resp: 0, uid: 0, name: "", link: Link.Root, readable: false, cpu_ns: 0, footprint: 0, rss: 0, start_abs: 0 }
+    usage(mut s, mut me, tb[0].to_u64(), tb[1].to_u64())
+    let cpu0: u64 = me.cpu_ns
+    let wall0: u64 = std.perf.now_ns()
+    let tables: Vec<u64> = []
+    let fulls: Vec<u64> = []
+    let last: str = ""
+    for _ in 0..rounds {
+        let t0: u64 = std.perf.now_ns()
+        let _rows: Vec<Row> = table(mut s)
+        let t1: u64 = std.perf.now_ns()
+        let snap: Snapshot = snapshot(mut s, root)
+        let t2: u64 = std.perf.now_ns()
+        tables.push(t1 - t0)
+        fulls.push(t2 - t1)
+        last = "procs=${snap.procs.len()} fds=${snap.fds} files=${snap.files.len()} sockets=${snap.socks.len()}"
+        if pause_ms > 0 { let _ = ProcSys.usleep((pause_ms * 1000).to_u32()) }
+    }
+    let wall: u64 = std.perf.now_ns() - wall0
+    usage(mut s, mut me, tb[0].to_u64(), tb[1].to_u64())
+    tables.sort()
+    fulls.sort()
+    let mid: u64 = rounds / 2
+    let hi: u64 = rounds * 95 / 100
+    std.sys.Stdio.write_out("$last\ntable us p50=${tables[mid] / 1000} p95=${tables[hi] / 1000}\nsnapshot us p50=${fulls[mid] / 1000} p95=${fulls[hi] / 1000}\nself cpu %x100=${(me.cpu_ns - cpu0) * 10000 / wall}\n")?
+}

@@ -2,8 +2,9 @@
 
 - Phase: 1, research
 - Last finished: private repo created early (https://github.com/8liam/venogram), visibility confirmed through `gh`
-- Running: researcher and data scout
-- Next: when both finish, read the research deliverables and apply the gate, check them for personal data, then commit them. That completes phase 2
+- Data scout finished. Its 7 checks against `lsof` and `ps` were rerun by the orchestrator, along with an independent test that `URLSession` traffic is absent from `lsof` and present in `nettop`
+- Running: researcher
+- Next: when it finishes, read the research deliverables and apply the gate, check them for personal data, then commit them. That completes phase 2
 - Open problems: none
 
 ## Added by the human after launch
