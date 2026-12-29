@@ -1,10 +1,41 @@
 # Progress
 
-- Phase: 3, build
-- Last finished: research gate. The orchestrator read every document and reran the main spikes: 530 of 530 frames on time with the sampler and `nettop` running, all three permissions false, one opening from a hold, none from a tap or typing
-- Task 1, skeleton: done. A fresh clone builds with `scripts/build.sh`, the bundle opens, logs all three grants as false and exits 0
-- Next: task 2 in [HANDOVER.md](HANDOVER.md)
-- Open problems: the hold key has only been tested with posted events, never a physical press
+- Phase: 3, build. Tasks 1 to 12 are done, see the results below
+- Next: the README agent updates `README.md` from [FACTS.md](FACTS.md), the orchestrator's review, then the promo video from [DEMO.md](DEMO.md)
+- Open problems: none known in the code. What could not be tested here is listed at the end of the results
+
+## Results
+
+Measured on 2026-12-30 on the machine described below. Every on-screen run used the bundle, copied to `/tmp` and started with `open`. Timings come from runs in which no other program filled the GPU.
+
+| Definition of done | Result | Evidence |
+|---|---|---|
+| A clean clone builds with one command | Yes | `scripts/build.sh` in a fresh clone in `/tmp`, compiler download included: 27 s. Also with Apple's Command Line Tools alone |
+| Works over five real apps | Yes | `scripts/check-tour.sh`: Finder, Terminal with child processes, a Chromium browser, Calculator, two Electron apps. No crash, no permission |
+| Holds the refresh rate | 0 of 547 intervals missed | `check-screen.sh orbit`, 9 s of movement at 60 Hz with the sampler and `nettop` running. A gap over 1.5 periods counts as missed. Frame 0.36 ms at the median, 1.44 ms at the 99th percentile. 0 of 550 with every CPU core busy. Crossing two panels, `split`: 0 of 286 |
+| Idle CPU | 0.02 percent of one core, 0 wakeups in 15 s | `check-screen.sh idle`, read from outside the process. `nettop` is gone 6 s after a look (`rest`) |
+| Data matches `lsof` and `ps` | Yes, 11 of 11 | `scripts/check-data.sh`: child pids, files, socket ends, memory, CPU seconds, a `URLSession` connection |
+| Quitting apps, closing windows, lost displays | No crash | `check-screen.sh leave`. The lost display is half of the real one, taken away while the glass is open |
+| All tests pass | 41 of 41, lint 0 findings | `scripts/test.sh` in the fresh clone. No TODO, no invented data in the shipped packages, every menu entry and button is driven by a check |
+| README explains, shows, lists limits | Waits for its owner | It has the sentence, a picture and the limits, but still says that there is no app. [FACTS.md](FACTS.md) has what it needs |
+
+More checks, all passed: a hold opens the glass and a tap or typing does not, and the desktop is the same afterwards, pixel for pixel (`hold`). The pointer returns after `kill -9` (`kill`) and after the main thread hangs (`stuck`). Freezing, cards, both buttons, and clicks that reach only what they should (`freeze`). Sounds, at most 0.16 ms a call (`life`). Clips: H.264, 1080x1080, 60 frames a second (`clip`). Menu, save panel, settings after a restart, each hold key (`menu`). First launch, once only (`welcome`). Reduced motion (`reduced`). The drawn film without the private classes (`fallback`).
+
+### When the GPU is full
+
+During this work another program on the Mac rendered video and kept the GPU at 100 percent. In that state the glass misses frames, as every window does: 62 of 396 in one run. In the moments when that program paused, the glass over the real desktop took 11 percent of the GPU, WindowServer included.
+
+### A glass that got stuck
+
+Twice, on a Mac that had run out of memory, a frame never came back from WindowServer and the glass stayed on screen. It did not happen again in 113 runs made to provoke it. The app now waits 25 ms at most for a frame, and a guard thread ends the app after 3 seconds without one, which gives the pointer and the desktop back.
+
+### Untested
+
+- A second display, and unplugging a real one
+- 120 Hz
+- A physical press of the key. All presses were posted
+- The sounds, judged by ear
+- Any macOS but 27.0.1
 
 ## Added by the human after launch
 
