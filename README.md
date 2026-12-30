@@ -15,10 +15,10 @@
   <img src="docs/evidence/app-glass.png" alt="A round glass over a document window. Inside it the window is dark film, and a tree grows out of the icon of an app called Stage, with CPU 40% and 29 MB below. Pale branches reach four processes at the top and four open files on the left. Red branches reach the Fastly, GitHub, Google and Cloudflare networks on the right, each with an address." width="600">
 </p>
 
-<p align="center"><sub>Venogram over a test window. The glass shows real data about our own test app, Stage, whose files and helpers were made for the picture. Long process names, like the one cut in the middle here, now use two lines.</sub></p>
+<p align="center"><sub>Venogram over a test window. The glass shows real data about our own test app, Stage, whose files and helpers were made for the picture. Long process names, like the one cut in the middle here, are now shown whole when one or two lines are enough.</sub></p>
 
 > [!WARNING]
-> **Venogram is an early version, 0.1.0, tested by eye on one Mac with macOS 27.0.1.**
+> **Venogram is an early version, 0.1.1, tested by eye on one Mac with macOS 27.0.1.**
 > On macOS 26.7.3, only automatic checks in a virtual machine have run.
 > It relies on private parts of macOS, so a system update may break some of it. See [what is untested](#untested).
 
@@ -26,7 +26,7 @@ Hold right Option and the pointer becomes a glass that shows what is alive insid
 
 - **Processes, at the top.** The app's helpers, pulsing with CPU use. Total CPU and memory are below the app's name.
 - **Open files, on the left.** Each new file flashes white as its branch grows in.
-- **Live connections, on the right.** A red branch grows to each server, with pulses for bytes sent and received.
+- **Live connections, on the right.** A red branch grows to each server. It gets thick and bright with traffic, with pulses for bytes sent and received.
 - **No permissions.** It works without Screen Recording, Accessibility or Input Monitoring.
 - **Local.** There is no account, server or telemetry, and addresses are never looked up online.
 
@@ -36,7 +36,7 @@ You need an Apple silicon Mac with macOS 26 or later.
 
 ### Download
 
-1. Get the zip from the [0.1.0 release](https://github.com/8liam/venogram/releases/tag/v0.1.0), open it and move Venogram to Applications.
+1. Get the zip from the [latest release](https://github.com/8liam/venogram/releases/latest), open it and move Venogram to Applications.
 2. Open Venogram. macOS blocks the first launch, because the app is signed ad hoc and not notarized by Apple.
 3. In System Settings, Privacy & Security, choose Open Anyway. You need to do this once.
 
@@ -66,19 +66,21 @@ open /Applications/Venogram.app
 |---|---|
 | Look inside an app | Hold right Option for a moment with the pointer over its window |
 | Close the glass | Let go |
-| Freeze it | Click while holding |
-| Read about a process, file or server | Freeze the glass and rest the pointer on it |
-| See more files or servers | Freeze the glass and scroll |
-| Close a frozen glass | Press the hold key, click `Close` or click outside the glass |
-| Save a clip | Click `Save clip` on a frozen glass, or save the last look from the menu bar |
+| Pin it | Click while holding, then let go. It stays open and live while you type and click in the app |
+| Read about a process, file or server | Pin the glass and rest the pointer on it |
+| See more files or servers | Pin the glass and scroll |
+| Close a pinned glass | Press the hold key or click `Close`. A click outside goes to the app below and leaves the glass open |
+| Save a clip | Click `Save clip` on a pinned glass to keep up to the last 8 seconds. This also closes the glass. You can also save the last look from the menu bar |
 
 From the menu bar you can also change the hold key to right Command, or to Control and Option, and turn the sound on or off.
 
+To see what Claude Code connects to, pin the glass over its terminal and send it a prompt. Within about a second, the process `claude` and the vein to `Anthropic network` light up. The glass shows that they exchange data, never what is sent.
+
 <p align="center">
-  <img src="docs/evidence/app-card.png" alt="A frozen glass with a pale card for one server. The card reads: Google network, 8.8.4.4, port 443, TCP, 1 connection from Stage, in 2 KB/s, out 335 B/s. It adds that Google publishes this address range, that the service cannot be seen, and that Venogram shows where the app connects, not what it sends. The branch to that server is bright red and the rest of the tree is dimmed. Two buttons read Save clip and Close." width="600">
+  <img src="docs/evidence/app-card.png" alt="A pinned glass with a pale card for one server. The card reads: GitHub network, 185.199.108.153, port 443, TCP, 1 connection from Stage, in idle, out idle. It adds that GitHub publishes this address range, that the service cannot be seen, and that Venogram shows where the app connects, not what it sends. The branch to that server is lit and the rest of the tree is dimmed. Two buttons read Save clip and Close, and a line at the bottom reads Pinned, still live." width="600">
 </p>
 
-<p align="center"><sub>A frozen glass with the card of a server, over the same test app. The rest of the tree is dimmed.</sub></p>
+<p align="center"><sub>A pinned glass with the card of a server, over the same test app. The rest of the tree is dimmed.</sub></p>
 
 ## What it can and cannot see
 
@@ -99,6 +101,7 @@ From the menu bar you can also change the hold key to right Command, or to Contr
 - 120 Hz displays.
 - A physical press of the hold key. A program posted every press in the tests.
 - The sounds, judged by ear.
+- Claude Code inside Terminal or another terminal app. It was tested in a real session on a pseudo-terminal, without a terminal app around it.
 - How the glass looks and how smoothly it moves on macOS 26, and anything on versions other than 26.7.3 and 27.0.1.
 
 ## Measurements
