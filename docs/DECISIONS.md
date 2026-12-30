@@ -236,4 +236,4 @@ Considered: pulses alone, as before. A server that sends text at 1 KB/s looked a
 
 ## 56. Who uses the network is named first
 
-Considered: by CPU alone, as before. Then, `claude` was not among the named processes of an app with 67, because it waits for its server most of the time, and in a terminal `login` and `zsh` ranked beside it. The question people ask is what connects, so the processes that do come first.
+Considered: by CPU alone, as before. `claude` was not among the named processes of an app with 67, because it waits for its server most of the time, and in a terminal `login` and `zsh` ranked beside it. The question people ask is what connects, so the processes that do come first.
