@@ -15,10 +15,11 @@
   <img src="docs/evidence/app-glass.png" alt="A round glass over a document window. Inside it the window is dark film, and a tree grows out of the icon of an app called Stage, with CPU 40% and 29 MB below. Pale branches reach four processes at the top and four open files on the left. Red branches reach the Fastly, GitHub, Google and Cloudflare networks on the right, each with an address." width="600">
 </p>
 
-<p align="center"><sub>Venogram over a test window. The glass shows real data about our own test app, Stage, whose files and helpers were made for the picture.</sub></p>
+<p align="center"><sub>Venogram over a test window. The glass shows real data about our own test app, Stage, whose files and helpers were made for the picture. Long process names, like the one cut in the middle here, now use two lines.</sub></p>
 
 > [!WARNING]
-> **Venogram is an early version, 0.1.0, tested on one Mac with macOS 27.0.1.**
+> **Venogram is an early version, 0.1.0, tested by eye on one Mac with macOS 27.0.1.**
+> On macOS 26.7.3, only automatic checks in a virtual machine have run.
 > It relies on private parts of macOS, so a system update may break some of it. See [what is untested](#untested).
 
 Hold right Option and the pointer becomes a glass that shows what is alive inside the app under it: its processes, its open files and the servers it is connected to. The window turns to black film, and a tree grows out of the app's icon: pale branches for what the app is, red ones for its connections. Let go and the glass is gone.
@@ -31,7 +32,19 @@ Hold right Option and the pointer becomes a glass that shows what is alive insid
 
 ## Get started
 
-You need an Apple silicon Mac with macOS 26 or later and Apple's Command Line Tools. The build does not need Xcode. From a clone of this repository, run:
+You need an Apple silicon Mac with macOS 26 or later.
+
+### Download
+
+1. Get the zip from the [0.1.0 release](https://github.com/8liam/venogram/releases/tag/v0.1.0), open it and move Venogram to Applications.
+2. Open Venogram. macOS blocks the first launch, because the app is signed ad hoc and not notarized by Apple.
+3. In System Settings, Privacy & Security, choose Open Anyway. You need to do this once.
+
+On the first launch, the glass opens once by itself for 8 seconds. After that, Venogram waits in the menu bar.
+
+### Build from source
+
+You also need Apple's Command Line Tools, but not Xcode. From a clone of this repository, run:
 
 ```sh
 scripts/build.sh
@@ -46,8 +59,6 @@ If the clone is on an external disk, macOS asks about removable volumes when the
 cp -R build/Venogram.app /Applications/
 open /Applications/Venogram.app
 ```
-
-On the first launch, the glass opens once by itself for 8 seconds. After that, Venogram waits in the menu bar.
 
 ## Use
 
@@ -80,7 +91,7 @@ From the menu bar you can also change the hold key to right Command, or to Contr
 - **Clips leave out the window.** They show the processes, files and connections on a dark background, never the window behind the glass.
 - **System dialogs and the login window lie above the glass.**
 - **The glass stutters while another program fills the GPU.**
-- **It has been tested on macOS 27.0.1 only.**
+- **It has been tested by eye on macOS 27.0.1 only.** For macOS 26, GitHub Actions runs the tests and the data check on 26.7.3 in a virtual machine, and opens the glass there once. Nobody has seen how the glass looks there.
 
 ### Untested
 
@@ -88,7 +99,7 @@ From the menu bar you can also change the hold key to right Command, or to Contr
 - 120 Hz displays.
 - A physical press of the hold key. A program posted every press in the tests.
 - The sounds, judged by ear.
-- macOS 26, and every other version except 27.0.1.
+- How the glass looks and how smoothly it moves on macOS 26, and anything on versions other than 26.7.3 and 27.0.1.
 
 ## Measurements
 
