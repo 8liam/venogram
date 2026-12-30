@@ -1,6 +1,6 @@
 # Facts for the README
 
-Everything here was measured or seen on the finished app, version 0.1.0. The machine: Apple M6, 32 GB, macOS 27.0.1, one 1920x1080 display at 60 Hz, scale 1. The numbers of the last full run, line by line, are in [PROGRESS.md](PROGRESS.md).
+Everything here was measured or seen on the finished app. Speed was measured with version 0.1.0. The machine: Apple M6, 32 GB, macOS 27.0.1, one 1920x1080 display at 60 Hz, scale 1. The numbers of the last full run, line by line, are in [PROGRESS.md](PROGRESS.md).
 
 ## In one sentence
 
@@ -24,7 +24,9 @@ Releases: https://github.com/8liam/venogram/releases, one zip and its SHA-256. T
 ## Use
 
 - Hold right Option for a moment. The glass opens under the pointer. Let go and it is gone.
-- Click while holding: the glass freezes and stays. Rest on a node to read its card, scroll to see more files or servers, save a clip, or close it with the cross, the key or a click outside.
+- Click while holding: the glass is pinned. It stays, goes on showing the app live, and lets you type and click in the app. Rest on a node to read its card, scroll to see more files or servers, save the last 8 seconds as a clip, or close it with the cross or the key.
+- A vein gets thick and bright while its server and the app exchange data. Processes that use the network are named first.
+- Example that was tested: pin the glass over a terminal, send Claude Code a prompt, and within about a second the vein to `Anthropic network` and the process `claude` light up.
 - Menu bar: hold key (right Option, right Command, or Control and Option), sound, save the last look as a clip, what Venogram can see, quit.
 - On the first launch the glass opens once by itself for 8 seconds.
 
@@ -78,7 +80,7 @@ The real app over test windows. The glass shows real data about the test app, `S
 | [evidence/app-glass.png](evidence/app-glass.png) | The glass over a document: a tree out of the app's icon with four processes on top, four files on the left and four servers on the right. The best single picture |
 | [evidence/app-new-file.png](evidence/app-new-file.png) | The moment a file is opened: its branch and page flash white |
 | [evidence/app-new-vein.png](evidence/app-new-vein.png) | A moment later: a red branch grows toward a new server |
-| [evidence/app-card.png](evidence/app-card.png) | Frozen, with the card of a server and the two buttons |
+| [evidence/app-card.png](evidence/app-card.png) | Pinned, with the card of a server and the two buttons. |
 | [evidence/app-dark.png](evidence/app-dark.png) | Over a dark terminal window, an app with one helper, no files and no connections |
 | [evidence/app-open-and-close.png](evidence/app-open-and-close.png) | Opening, a new file and a new vein, and closing, frame by frame |
 | [evidence/app-clip-frame.png](evidence/app-clip-frame.png) | A frame of a saved clip |

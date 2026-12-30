@@ -76,6 +76,8 @@ Considered: recording the screen. The clip is drawn again from recorded samples 
 
 ## 19. The data freezes with the glass
 
+Changed by entry 54.
+
 Considered: a pinned glass that keeps updating. To inspect something it must hold still. Sampling stops at the click, motion slows to 12 percent so it still looks alive, and the glass says when it was frozen.
 
 ## 20. No launch at login, no update check, no size or theme settings
@@ -219,3 +221,19 @@ Considered: a job for each check. Every macOS job waits for a machine and restor
 The human asked for a release through GitHub Actions and allowed a public repo if that is needed. It was: GitHub did not start macOS jobs in the private repo, and standard runners are free for public repos. Before that, every file and message of the whole history was searched for names, addresses, paths and keys, and every picture was looked at. Nothing private was found.
 
 The app is signed ad hoc, because notarization needs a paid Apple account, so macOS asks once before it opens a downloaded copy.
+
+## 54. A click pins a live glass
+
+This replaces entry 19. A person asked what Claude Code in a terminal connects to when it gets a prompt, and the glass did not react. It could not: typing needs the key let go, which shuts the glass, and a clicked glass had stopped looking. Now a clicked glass goes on. To read a card, items must hold still, so they keep their places while the pointer rests on one, and only numbers change. A click outside no longer closes it, because the person clicks and types in the app below. The clip has the last 8 seconds up to `Save clip`, without the buttons.
+
+Considered: a second gesture for a live glass beside the frozen one. Two kinds of staying are hard to explain, and nobody needs the still one when the pointer holds items still.
+
+The cost: a pinned glass draws 60 frames a second and `nettop` runs until it is closed.
+
+## 55. Traffic wakes a vein
+
+Considered: pulses alone, as before. A server that sends text at 1 KB/s looked almost like an idle one, and in a chat all connections are open before the prompt, so nothing new grew. The change from thin and dim to thick and bright is seen from the corner of the eye. It is measured traffic only: an idle vein never wakes.
+
+## 56. Who uses the network is named first
+
+Considered: by CPU alone, as before. Then, `claude` was not among the named processes of an app with 67, because it waits for its server most of the time, and in a terminal `login` and `zsh` ranked beside it. The question people ask is what connects, so the processes that do come first.

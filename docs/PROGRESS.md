@@ -14,6 +14,14 @@ The build job took 76 seconds with empty caches (run 52684594701) and 40 seconds
 
 In CI, macOS 26.7.3 on a virtual machine runs the tests and the data check, and opens the glass once without a permission. Nobody has seen the glass there. Process names no longer lose their middle when two lines are enough, see entry 51 in [DECISIONS.md](DECISIONS.md).
 
+## Release 0.1.1: a live glass that can be pinned
+
+A person tried the glass on Claude Code in a terminal and saw no reaction to a prompt. Entries 54 to 56 in [DECISIONS.md](DECISIONS.md) say why and what changed.
+
+Tested with a real Claude Code session behind `login` and `zsh` on a pseudo-terminal: with the glass pinned, a prompt made the vein to Anthropic and the process `claude` light up about a second later, 0 of 799 intervals missed. Every process and server that `lsof` listed for the session was known to the app. In an app with 74 processes and several sessions, `claude` is named now. In a window with a text field, keys and clicks reached the app under and beside the pinned glass. Not tested: Claude Code inside Terminal or Ghostty themselves, because both stopped at a permission prompt.
+
+`pin`, `orbit`, `hold`, `clip`, `leave`, `life`, `reduced`, `menu` and `check-data.sh` passed again. `full`, `idle`, `rest`, `split`, `fallback`, `kill`, `stuck`, `welcome` and the tour were last run before this change.
+
 ## Redesign
 
 The glass is now an angiogram, described in [DESIGN.md](DESIGN.md). Why, and what lost, is in [DECISIONS.md](DECISIONS.md), entries 40 to 50. `vitals` and `model` are unchanged, and so are the shims: none.
@@ -27,7 +35,7 @@ Measured on 2026-12-30 with the final build of the branch, on the machine descri
 | `check-screen.sh orbit` | 0 of 550 intervals missed. Frame 0.66 ms at the median, 1.63 ms at the 99th percentile |
 | The same path over a real app with 96 processes, 114 files and 49 servers | 0 of 549. Frame 0.65 ms and 1.66 ms |
 | `idle`, `rest` | 0 wakeups in 15 s, 0.01 percent of one core. `nettop` is gone 6 s after a look |
-| `hold`, `freeze`, `clip`, `reduced`, `fallback`, `leave`, `welcome`, `menu`, `kill`, `stuck`, `life` | Pass. The desktop is the same afterwards, pixel for pixel |
+| `hold`, `pin`, `clip`, `reduced`, `fallback`, `leave`, `welcome`, `menu`, `kill`, `stuck`, `life` | Pass. The desktop is the same afterwards, pixel for pixel |
 | `split`, `full` | 0 of 286, and 2 of 521 while another app goes full screen, which is the most the check allows |
 
 The median frame went from 0.34 to 0.66 ms, because vessels take two more passes. The 99th percentile is unchanged. Repeated after the merge, all passed: the build in a fresh clone in 35 s with 44 of 44 tests and `check-data.sh`, `check-tour.sh` over five apps with 0 of 906 missed, and `orbit` with every CPU core busy with 0 of 550 missed.
@@ -46,7 +54,7 @@ Measured on 2026-12-30 on the machine described below. The last full pass ran ev
 | Idle CPU | 0.01 percent of one core, 0 wakeups in 15 s | `check-screen.sh idle`, read from outside the process. `nettop` is gone 6 s after a look (`rest`) |
 | Data matches `lsof` and `ps` | Yes, 11 of 11 | `scripts/check-data.sh`: child pids, files, socket ends, memory, CPU seconds, a `URLSession` connection |
 | Quitting apps, closing windows, lost displays | No crash | `check-screen.sh leave`. The lost display is half of the real one, taken away while the glass is open |
-| All tests pass | 46 of 46, lint 0 findings | `scripts/test.sh`, and again in CI from a fresh clone. No TODO, no invented data in the shipped packages, every menu entry and button is driven by a check |
+| All tests pass | 51 of 51, lint 0 findings | `scripts/test.sh`, and again in CI from a fresh clone. No TODO, no invented data in the shipped packages, every menu entry and button is driven by a check |
 | README explains, shows, lists limits | Pass | Updated in `cec523c`: the sentence, two pictures of the real app, every limit and untested item from [FACTS.md](FACTS.md) |
 
 More checks, all passed: a hold opens the glass and a tap or typing does not, and the desktop is the same afterwards, pixel for pixel (`hold`). The pointer returns after `kill -9` (`kill`) and after the main thread hangs (`stuck`). Freezing, cards, both buttons, and clicks that reach only what they should (`freeze`). Sounds, at most 0.17 ms a call (`life`). Clips: H.264, 1080x1080, 60 frames a second (`clip`). Menu, save panel, settings after a restart, each hold key (`menu`). First launch, once only (`welcome`). Reduced motion (`reduced`). The drawn film without the private classes (`fallback`).

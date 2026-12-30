@@ -2,7 +2,7 @@
 
 One direction: an angiogram. A round, polished glass turns the window under it into black film lit from behind. The app's icon is the heart. Out of it grows one tree: bone-white vessels for what the app is, blood-red vessels for what leaves the Mac.
 
-Pictures of the running app: [over a document](evidence/app-glass.png), [over a dark terminal](evidence/app-dark.png), [frozen with a card](evidence/app-card.png), [opening and closing](evidence/app-open-and-close.png), [a new file](evidence/app-new-file.png), [a clip frame](evidence/app-clip-frame.png). The three directions that were compared, drawn from the same invented data: [angiogram](evidence/direction-angiogram.png), [porcelain](evidence/direction-porcelain.png), [fundus](evidence/direction-fundus.png). Why this one won is in [DECISIONS.md](DECISIONS.md), entry 40.
+Pictures of the running app: [over a document](evidence/app-glass.png), [over a dark terminal](evidence/app-dark.png), [pinned with a card](evidence/app-card.png), [opening and closing](evidence/app-open-and-close.png), [a new file](evidence/app-new-file.png), [a clip frame](evidence/app-clip-frame.png). The three directions that were compared, drawn from the same invented data: [angiogram](evidence/direction-angiogram.png), [porcelain](evidence/direction-porcelain.png), [fundus](evidence/direction-fundus.png). Why this one won is in [DECISIONS.md](DECISIONS.md), entry 40.
 
 Lengths are points. Colours are sRGB. Coordinates start at the middle of the glass, x to the right and y up. Times are in seconds from the moment the glass opens.
 
@@ -73,14 +73,15 @@ One tree that grows upward: files to the left, processes on top, servers to the 
 
 - Heart: the app icon in its own colours, 84 wide, at (0, -136). Its name is centred below it and CPU and memory below that: `CPU 22%  312 MB`. Both numbers are totals for the whole tree. CPU is a share of one core and can pass 100.
 - With fewer than six items the heart is larger and higher, and moves down smoothly as more arrive: 116 wide at (0, -74) with almost nothing else, 128 wide at (0, 26) when it is alone.
-- Processes, by CPU: (0, 200), (-84, 172), (84, 172), (-150, 138), (150, 138). The name is centred above the ball, on one line or two. The ball's radius is `7 + 9 * clamp(log2(1 + memory / 64 MB) / 5, 0, 1)`.
+- Processes, by worth, see below: (0, 200), (-84, 172), (84, 172), (-150, 138), (150, 138). The name is centred above the ball, on one line or two. The ball's radius is `7 + 9 * clamp(log2(1 + memory / 64 MB) / 5, 0, 1)`.
 - Files, newest first: (-104, 8), (-90, 52), (-99, -36), (-82, 96), (-91, -80). Name and folder are right aligned and end 18 to the left.
 - Servers, by rate and then by number of connections: the same places on the right. Name and detail are left aligned.
 - What has no place is counted in Small, Ash text at (0, -251): `+4 processes  +31 files  +2 servers`. Leave out any part that is zero.
 
 Which items get in:
 
-- A process enters the picture when its CPU, averaged over two seconds, beats the lowest shown one by half for one second. This stops flicker.
+- Processes that use the network come first, then busy ones, then those with an open connection, then the rest by memory. So `claude` in a terminal comes before its `login` and `zsh`. As a number: CPU as a share of one core, averaged over two seconds, plus `10 + log10(rate)` from 200 bytes a second on, or 0.05 for a connection that is idle. The rate falls slowly, to a third in 6 seconds, so that a chat stays in the picture between two answers.
+- A process enters the picture when its worth beats the lowest shown one by half for one second. This stops flicker. One that begins to use the network waits 0.2 when the lowest does not use it, and so does a server that wakes up.
 - Files under `/System`, `/usr`, `/Library/Apple`, `/private/var/db` and `/dev` are only counted.
 - Listening sockets are not drawn. Loopback connections rank after all others.
 
@@ -92,6 +93,7 @@ The tree follows the glass on a critically damped spring with a rate of 4.6 per 
 
 - Beat: each process has a double beat, strong then soft, at `0.55 + 2.1 * cpu` beats a second, where cpu is a share of one core, at most 1. Its strength is `min(1, 2.2 * cpu)`. On a beat the ball grows by up to 16 percent, or 6 for the heart, brightens, and sends out one short ring. Under 5 percent CPU there is no ring.
 - Pulses: three for each strand. Bytes sent travel outward at 0.42 of the vessel a second, bytes received travel inward at 0.36. The vessel swells and brightens where a pulse passes. Brightness is `clamp(log10(1 + rate / 100) / 4, 0, 1)` with the rate in bytes a second. No traffic, no pulse.
+- Waking: a vein at rest is thin and dim, and one with traffic is thick and bright. Between brightness 0.60 and 1.30 and thickness 0.80 and 1.75 it follows `clamp(log10(1 + rate / 150) / 2, 0, 1)`, up at once and down over about 2 seconds. Its port grows by up to 55 percent, and the stem and ball of the process that owns the connection brighten with it. With reduced motion only the brightness changes.
 - New file: a white branch grows out of the trunk, its page flashes, sends one ring over 0.7 and settles in about 2 seconds.
 - New server: a red branch grows out in 0.46 with a bright tip, then its port flashes and the label fades in.
 - Gone: the vessel runs back to the heart in 0.25 while the label fades in 0.12. The place is free after that.
@@ -122,17 +124,18 @@ On release the vessels run back into the heart and the labels fade within 0.11. 
 
 When the window under the pointer has been a different one for 0.08, the old anatomy leaves as in closing, in 0.12, and the new one opens as above without the glass growing again.
 
-## Freezing
+## Pinning
 
-A click while holding freezes the glass where it is. The key can be let go.
+A click while holding pins the glass where it is. The key can be let go, and the glass stays live while the person works in the app below it.
 
-- Motion slows to 0.12 of its speed over 0.40. Sampling stops. The tree takes its full shape, so that the heart leaves room for a card.
+- The tree takes its full shape, so that the heart leaves room for a card. Everything else goes on as before: sampling, pulses, arrivals and sounds.
 - A steady white ring, 2 wide, appears where the film meets the rim.
-- The foot line says `Frozen 14:02:07`.
+- The foot line says `Pinned, still live` for 2.5, then shows the counts again.
 - The pointer returns. Two paper buttons, 104 by 34, sit left and right of the heart at (-136, -150) and (136, -150): `Save clip` with a down arrow and `Close` with a cross. The one under the pointer turns white.
-- Resting on an item or its label for 0.10 lights it, its vessel and its owner to full and dims the rest to 0.20. A paper card 226 wide opens in a pocket beside the trunk, always on the side away from the item, so it hides neither the item nor the heart. Corner radius 11, padding 14. It fades in over 0.12.
-- Scrolling over the glass swaps the files or servers for the next five, on the side the pointer is on.
-- Close with the button, a press of the hold key, or a click outside the glass.
+- Resting on an item or its label for 0.10 lights it, its vessel and its owner to full and dims the rest to 0.20. A paper card 226 wide opens in a pocket beside the trunk, always on the side away from the item, so it hides neither the item nor the heart. Corner radius 11, padding 14. It fades in over 0.12. While the pointer rests on an item, every item keeps its place and only numbers change.
+- Scrolling over the glass swaps the files or servers for the next five, on the side the pointer is on. When the pointer leaves the glass, the first five come back, because news arrives there.
+- Close with the button or a press of the hold key. A click outside belongs to the app below and does not close it.
+- If the app quits, the glass says so and stays.
 
 What the card says:
 

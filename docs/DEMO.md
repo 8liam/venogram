@@ -14,7 +14,7 @@ One take, no cuts, no captions, no zoom. The picture is the display itself, 1920
 | 5.0 to 6.5 | A file opens. A white branch grows and flashes on the left | Shows that this is live |
 | 6.5 to 8.5 | A connection opens. A red branch grows out to a server and its pulses start | The strongest picture. Keep the pointer still |
 | 8.5 to 10.5 | The glass slides over to the terminal. The tree swings after it from its root and the lines of text bend past the rim | Shows that it is a lens and not a window |
-| 10.5 to 12.5 | A click. The glass freezes with a white ring. The pointer rests on a server and a paper card opens: `Shows where it connects, not what it sends.` | The honest claim, in the product's own words |
+| 10.5 to 12.5 | A click. The glass is pinned with a white ring. The pointer rests on a server and a paper card opens: `Shows where it connects, not what it sends.` | The honest claim, in the product's own words |
 | 12.5 to 13.5 | The key is pressed once. The glass shrinks and is gone | |
 | 13.5 to 15.0 | The same plain desktop as at the start | It leaves nothing behind, and the clip loops |
 

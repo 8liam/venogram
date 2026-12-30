@@ -38,13 +38,13 @@ All callbacks from Objective-C live in `app`, the root package. Blood allows `@c
 | `anatomy/slots.blood` | Ranking, places, arrivals and departures, the shape of the tree |
 | `anatomy/motion.blood` | Springs, beats, easing |
 | `anatomy/draw.blood`, `anatomy/frame.blood` | Instances for one frame, and the arrays that hold them |
-| `anatomy/words.blood`, `anatomy/card.blood` | Shortening names, rates and sizes, and the cards of a frozen glass |
+| `anatomy/words.blood`, `anatomy/card.blood` | Shortening names, rates and sizes, and the cards of a pinned glass |
 | `anatomy/reel.blood` | The last 8 seconds of a look, to be played again |
 | `app/objc.blood` | `Obj`, runtime calls, `ns()`, wake event |
 | `app/overlay.blood`, `app/backdrop.blood` | Panels, layers and per-display state, and the private glass with its fallback |
 | `app/shader.blood`, `app/render.blood`, `app/text.blood`, `app/picture.blood` | Metal source, pipelines, label atlas, drawing off screen |
 | `app/input.blood`, `app/scout.blood` | Hold key, clicks and the window under a point, and the worker that finds owners, names and icons |
-| `app/glass.blood`, `app/freeze.blood` | The states of the glass and one frame of it, and what the mouse does once it is frozen |
+| `app/glass.blood`, `app/pin.blood` | The states of the glass and one frame of it, and what the mouse does once it is pinned |
 | `app/clip.blood`, `app/icon.blood` | Writing a video, and drawing the app icon |
 | `app/sound.blood`, `app/menu.blood`, `app/dialogs.blood`, `app/settings.blood` | As named |
 | `app/session.blood` | Menu choices, saving a clip and the first launch |
@@ -145,8 +145,8 @@ Shut -> Waiting        the key went down. Order Watch for the window under the p
 Waiting -> Open        held for 120 ms and no other key was pressed
 Waiting -> Shut        released early, or another key was pressed
 Open -> Closing        released
-Open -> Frozen         clicked
-Frozen -> Closing      cross, hold key, or a click outside
+Open -> Pinned         clicked
+Pinned -> Closing      cross, clip button or hold key
 Closing -> Shut        after 170 ms, or 450 ms towards the menu bar item. Order the panels out, show the pointer, pause the link, order Rest
 ```
 
@@ -156,7 +156,7 @@ Represent this as one enum with the data each state needs, so that no state can 
 - While open, read the flags each frame. This catches a release that the monitor missed.
 - Another key: compare `CGEventSourceCounterForEventType` for key down with its value at the press.
 - The display link does not fire while its window is hidden, so `Waiting` uses a dated wait.
-- Panels take mouse events while open. While frozen, they take them only when the pointer is inside the disc, checked each frame. A global monitor on left mouse down sees clicks outside.
+- Panels take mouse events while open. While pinned, they take them only when the pointer is inside the disc, checked each frame. All other clicks belong to the app below.
 
 ## Window to process
 
