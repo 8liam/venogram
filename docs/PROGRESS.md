@@ -18,6 +18,8 @@ In CI, macOS 26.7.3 on a virtual machine runs the tests and the data check, and 
 
 A person tried the glass on Claude Code in a terminal and saw no reaction to a prompt. Entries 54 to 56 in [DECISIONS.md](DECISIONS.md) say why and what changed.
 
+Published: https://github.com/8liam/venogram/releases/tag/v0.1.1. The published archive matches its checksum and opens on macOS 27.0.1.
+
 Tested with a real Claude Code session behind `login` and `zsh` on a pseudo-terminal: with the glass pinned, a prompt made the vein to Anthropic and the process `claude` light up about a second later, 0 of 799 intervals missed. Every process and server that `lsof` listed for the session was known to the app. In an app with 74 processes and several sessions, `claude` is named now. In a window with a text field, keys and clicks reached the app under and beside the pinned glass. Not tested: Claude Code inside Terminal or Ghostty themselves, because both stopped at a permission prompt.
 
 `pin`, `orbit`, `hold`, `clip`, `leave`, `life`, `reduced`, `menu` and `check-data.sh` passed again. `full`, `idle`, `rest`, `split`, `fallback`, `kill`, `stuck`, `welcome` and the tour were last run before this change.
