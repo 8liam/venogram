@@ -1,7 +1,7 @@
 # Progress
 
-- Phase: 3, build. Tasks 1 to 12 are done, see the results below. The look was redesigned after that, on the branch `redesign/ui`, see the next section
-- Next: review and merge of `redesign/ui`, then the README agent updates the texts beside the pictures (see [FACTS.md](FACTS.md)), then the promo video from [DEMO.md](DEMO.md)
+- Phase: 3, build. Tasks 1 to 12 are done, see the results below. The look was redesigned after that and merged, see the next section
+- Next: the orchestrator's review. A demo clip of 15.7 seconds has been filmed and is kept outside the repo
 - Open problems: none known in the code. What could not be tested here is listed at the end of the results
 
 ## Redesign
@@ -20,7 +20,7 @@ Measured on 2026-12-30 with the final build of the branch, on the machine descri
 | `hold`, `freeze`, `clip`, `reduced`, `fallback`, `leave`, `welcome`, `menu`, `kill`, `stuck`, `life` | Pass. The desktop is the same afterwards, pixel for pixel |
 | `split`, `full` | 0 of 286, and 2 of 521 while another app goes full screen, which is the most the check allows |
 
-The median frame went from 0.34 to 0.66 ms, because vessels take two more passes. The 99th percentile is unchanged. Not repeated: `check-tour.sh`, the run with all CPU cores busy, and the build in a fresh clone.
+The median frame went from 0.34 to 0.66 ms, because vessels take two more passes. The 99th percentile is unchanged. Repeated after the merge, all passed: the build in a fresh clone in 35 s with 44 of 44 tests and `check-data.sh`, `check-tour.sh` over five apps with 0 of 906 missed, and `orbit` with every CPU core busy with 0 of 550 missed.
 
 ## Results of the first look
 

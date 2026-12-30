@@ -30,8 +30,8 @@ If the clone is on an external disk, macOS asks about removable volumes when the
 |---|---|---|
 | Display intervals missed while the glass moves | 0 of 550 | `scripts/check-screen.sh orbit`: gaps between display link timestamps, over 1.5 periods counts as missed, 9 s, sampler and `nettop` running. The first interval after opening is left out, it can take 27 ms |
 | The same with a full tree | 0 of 549 | A real app with 96 processes, 114 files and 49 servers under the moving glass. 1.7 ms at the 99th percentile, the GPU 19 percent busy in one reading |
-| The same over five real apps, with the first look | 0 of 908 | `scripts/check-tour.sh`. Not repeated since the redesign |
-| The same with all CPU cores busy, with the first look | 0 of 550 | Another program at 1,160 percent CPU. Not repeated since the redesign |
+| The same over five real apps | 0 of 906 | `scripts/check-tour.sh`: a Chromium browser, two Electron apps, Terminal with child processes and Finder |
+| The same with all CPU cores busy | 0 of 550 | `orbit` beside 12 busy processes on 12 cores and other builds. `top` read 0 percent idle throughout |
 | The same while another app goes full screen | 2 of 521 | `check-screen.sh full` |
 | Main thread time for a frame | 0.66 ms median, 1.6 ms at the 99th percentile | Same run. The budget at 60 Hz is 16.7 ms |
 | Idle CPU | 0.01 percent of one core | `scripts/cpu-share.py` reads the process's CPU time from outside, 7 s, after start-up |
@@ -42,7 +42,7 @@ If the clone is on an external disk, macOS asks about removable volumes when the
 | Child pids, open files, sockets, memory, CPU time | match `lsof` and `ps` | `scripts/check-data.sh`, on a synthetic process |
 | Permissions held | none | The bundle, started with `open`, logs Screen Recording, Accessibility and Input Monitoring as false while the glass works |
 
-When another program keeps the GPU at 100 percent, every window on the Mac is drawn late and the glass is too: 62 of 396 intervals were missed in one such run.
+When another program keeps the GPU at 100 percent, every window on the Mac is drawn late and the glass is too: 62 of 396 intervals were missed in one such run, made before the redesign.
 
 ## Limits, to be listed in the README
 
@@ -80,8 +80,6 @@ The real app over test windows. The glass shows real data about the test app, `S
 | [evidence/app-clip-frame.png](evidence/app-clip-frame.png) | A frame of a saved clip |
 
 The pictures `direction-*.png` are the three directions that were compared for the redesign, drawn from invented data. The older pictures in `evidence/` come from the prototypes and hold invented data too. Do not present any of them as the app.
-
-The README was written for the first look and has not been changed with the redesign. Its pictures are replaced under the same names, but the texts beside them still describe blue lines and `CPU 43%`, and the card in `app-card.png` is now `Google network`, 8.8.4.4. The size in points, where it is named, is 580 instead of 500.
 
 To make more: [DEMO.md](DEMO.md) explains the stage.
 
