@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 BLOOD=$(scripts/setup.sh); export BLOOD
 app="$root/build/Venogram.app"; bin="$app/Contents/MacOS/Venogram"; res="$app/Contents/Resources"
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$res"
-cat > "$app/Contents/Info.plist" <<'P'
+cat > "$app/Contents/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -14,7 +14,7 @@ cat > "$app/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>Venogram</string>
 <key>CFBundleIconFile</key><string>Venogram</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleShortVersionString</key><string>$(scripts/version.sh)</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
