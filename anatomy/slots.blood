@@ -2,28 +2,45 @@
 /// `now` is seconds since the anatomy opened. `beatclock` is the same, but slows down when the glass is frozen.
 namespace anatomy
 
-const PROC_PLACES: [(f64, f64); 6] = [(26.0, 74.0), (22.0, -98.0), (-28.0, 117.0), (-26.0, -140.0), (14.0, 160.0), (36.0, -165.0)]
-/// Room for each name, so that none reaches the labels beside it.
-const PROC_ROOM: [f64; 6] = [104.0, 84.0, 108.0, 108.0, 120.0, 120.0]
-const FILE_ROWS: [f64; 6] = [34.0, -14.0, 82.0, -62.0, 128.0, -112.0]
-const SERVER_ROWS: [f64; 5] = [-6.0, -58.0, 46.0, -110.0, 100.0]
-pub const HEART_Y: f64 = 4.0
+/// Branches on each side, and stems.
+const SIDES: u64 = 5
+/// Tips of the stems: a crown over the tree, the busiest at the top.
+const PROC_PLACES: [(f64, f64); 5] = [(0.0, 200.0), (-84.0, 172.0), (84.0, 172.0), (-150.0, 138.0), (150.0, 138.0)]
+/// Room for each name, and how far it moves outwards, so that none reaches a neighbour or its stem.
+const PROC_ROOM: [f64; 5] = [240.0, 118.0, 118.0, 104.0, 104.0]
+const PROC_ASIDE: [f64; 5] = [0.0, 0.0, 0.0, -6.0, 6.0]
+/// Tips of the branches, to the right. Files have the same places on the left.
+const SIDE_PLACES: [(f64, f64); 5] = [(104.0, 8.0), (90.0, 52.0), (99.0, -36.0), (82.0, 96.0), (91.0, -80.0)]
+/// Height and half the size of the heart with nothing else to show, with little and with much, and the top of the only stem.
+const HEART_ALONE: (f64, f64) = (26.0, 64.0)
+const HEART_FEW: (f64, f64) = (-74.0, 58.0)
+const HEART_FULL: (f64, f64) = (-136.0, 42.0)
+const FIRST_FEW: f64 = 160.0
+/// With this many items the tree is full.
+const FULL_AT: f64 = 6.0
+/// Most twigs for processes, files and servers that are not drawn. The line at the foot has the true number.
+const MOST_TWIGS: [f64; 3] = [15.0, 50.0, 20.0]
+/// Twigs that grow in a second.
+const TWIG_RATE: f64 = 70.0
+const TWIG_START: f64 = 0.30
 
 /// Entries of `labels`.
 const L_TITLE: u64 = 0
 const L_STATS: u64 = 1
 const L_PROC: u64 = 2
-const L_FILE: u64 = 8
-const L_FOLDER: u64 = 14
-const L_SERVER: u64 = 20
-const L_DETAIL: u64 = 25
-const L_FOOT: u64 = 30
-const L_MIDDLE: u64 = 31
-const L_MORE: u64 = 32
-const L_SIDE: u64 = 34
-const L_HINT: u64 = 37
-pub const L_CARD: u64 = 38
-pub const CARD_LINES: u64 = 12
+const L_FILE: u64 = 7
+const L_FOLDER: u64 = 12
+const L_SERVER: u64 = 17
+const L_DETAIL: u64 = 22
+const L_FOOT: u64 = 27
+const L_MIDDLE: u64 = 28
+const L_MORE: u64 = 29
+const L_SIDE: u64 = 31
+const L_NO_FILES: u64 = 34
+const L_SAVE: u64 = 35
+const L_CLOSE: u64 = 36
+pub const L_CARD: u64 = 37
+pub const CARD_LINES: u64 = 13
 /// The app's name, for the corner of a clip. Nothing else draws it.
 pub const L_BRAND: u64 = 50
 const LABELS: u64 = 51
@@ -31,9 +48,9 @@ const LABELS: u64 = 51
 /// When each kind of item first shows, how far apart they start, and how long after the start of its link the node comes.
 const PROC_START: f64 = 0.10
 const PROC_STEP: f64 = 0.03
-const FILE_START: f64 = 0.18
-const FILE_STEP: f64 = 0.02
-const SERVER_START: f64 = 0.24
+const FILE_START: f64 = 0.16
+const FILE_STEP: f64 = 0.03
+const SERVER_START: f64 = 0.20
 const SERVER_STEP: f64 = 0.05
 /// Before this, items were there at the opening and make no sound.
 const QUIET_START: f64 = 0.9
@@ -54,8 +71,10 @@ const FROZEN_SPEED: f64 = 0.12
 const FREEZE_TIME: f64 = 0.40
 const HOVER_DELAY: f64 = 0.10
 const FOCUS_TIME: f64 = 0.12
-/// About 22 characters of Small.
-const SIDE_ROOM: f64 = 122.0
+/// Room for a message on an empty side.
+const SIDE_ROOM: f64 = 158.0
+const TITLE_ROOM: f64 = 236.0
+const SYSTEM_ROOM: f64 = 210.0
 
 /// The state of one place.
 @derive(Copy) enum Life { Free, Here(f64), Leaving(f64) }
@@ -86,29 +105,36 @@ pub struct Anatomy {
     nodes: Vec<Node>, leaves: Vec<Leaf>, veins: Vec<Vein>, cpu: Vec<Track>, traffic: Vec<Track>
     snap: model.Snapshot, taken: bool, orders: Map<u64, u64>, order: u64, files_known: bool, servers_known: bool
     gone: Option<f64>, foot: str, pub new_files: u64, pub new_servers: u64
+    /// How full the tree is, from -1 for a heart alone over 0 to 1, and how many twigs of each kind have grown. Both follow the data smoothly.
+    full: f64, twigs: [f64; 3], wander: f64
     /// `pointed` is under the pointer now, `spot` is what the picture shows, and `focus` is how far it stands out.
-    frozen: Option<f64>, spot: Option<Spot>, pointed: Option<Spot>, resting: f64, focus: f64, button: Option<Button>, file_page: u64, server_page: u64, card: u64
+    frozen: Option<f64>, spot: Option<Spot>, pointed: Option<Spot>, resting: f64, focus: f64, button: Option<Button>, file_page: u64, server_page: u64
+    /// Lines of the card, and the first of them that is small print.
+    card: u64, fine: u64
 }
 
 fn no_snapshot() -> model.Snapshot { model.Snapshot { target: 0, seq: 0, at_ns: 0, flows_ready: false, procs: [], files: [], servers: [], notes: [] } }
-const NO_NODE: Node = Node { life: Life.Free, id: 0, parent: 0, cpu: 0.0, want_cpu: 0.0, r: 3.4, want_r: 3.4, beat: 0.0 }
+const NO_NODE: Node = Node { life: Life.Free, id: 0, parent: 0, cpu: 0.0, want_cpu: 0.0, r: 7.0, want_r: 7.0, beat: 0.0 }
 const NO_LEAF: Leaf = Leaf { life: Life.Free, id: 0, seat: 0, order: 0 }
 const NO_VEIN: Vein = Vein { life: Life.Free, id: 0, seat: 0, strands: 0, sent: 0.0, got: 0.0 }
 
 pub fn Anatomy.new() -> Anatomy {
     let labels: Vec<Text> = Vec.with_capacity<Text>(LABELS)
     for i in 0..LABELS {
-        let face: Face = if i == L_TITLE { .Title } else if i >= L_FILE && i < L_FOLDER || i >= L_SERVER && i < L_DETAIL || i == L_CARD { .Strong } else if i < L_FILE || i >= L_MIDDLE && i < L_SIDE { .Body } else { .Small }
+        let face: Face = if i == L_TITLE || i == L_MIDDLE { .Title } else if i == L_CARD { .Head } else if i >= L_PROC && i < L_FOLDER || i >= L_SERVER && i < L_DETAIL { .Strong } else if i == L_STATS || i >= L_MORE && i < L_CARD { .Body } else { .Small }
         labels.push(Text { face, text: "", rev: 0 })
     }
     labels[L_BRAND].text = "Venogram"
+    labels[L_SAVE].text = SAY_SAVE.clone()
+    labels[L_CLOSE].text = SAY_CLOSE.clone()
     Anatomy {
         labels, subject: .Nothing, next: .None, waiting: .None, exit: .Staying
         now: 0.0, beatclock: 0.0, reduced: false, trail: Trail { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0 }, fresh_trail: true, gx: 0.0, gy: 0.0
-        nodes: Vec.filled<Node>(7, NO_NODE), leaves: Vec.filled<Leaf>(6, NO_LEAF), veins: Vec.filled<Vein>(5, NO_VEIN), cpu: [], traffic: []
+        nodes: Vec.filled<Node>(1 + SIDES, NO_NODE), leaves: Vec.filled<Leaf>(SIDES, NO_LEAF), veins: Vec.filled<Vein>(SIDES, NO_VEIN), cpu: [], traffic: []
         snap: no_snapshot(), taken: false, orders: Map.new<u64, u64>(), order: 0, files_known: false, servers_known: false
         gone: .None, foot: "", new_files: 0, new_servers: 0
-        frozen: .None, spot: .None, pointed: .None, resting: 0.0, focus: 0.0, button: .None, file_page: 0, server_page: 0, card: 0
+        full: -1.0, twigs: [0.0, 0.0, 0.0], wander: 0.0
+        frozen: .None, spot: .None, pointed: .None, resting: 0.0, focus: 0.0, button: .None, file_page: 0, server_page: 0, card: 0, fine: 0
     }
 }
 
@@ -148,9 +174,11 @@ fn Anatomy.begin(mut a: Anatomy, move s: Subject) {
     a.gone = .None
     a.new_files = 0
     a.new_servers = 0
-    for i in L_STATS..L_HINT { a.set(i, "") }
+    a.full = -1.0
+    a.twigs = [0.0, 0.0, 0.0]
+    for i in L_STATS..L_SAVE { a.set(i, "") }
     match s {
-        .App { title, .. } => { a.nodes[0].life = .Here(0.04); a.set(L_TITLE, fitted(.Title, title, 160.0)) },
+        .App { title, .. } => { a.nodes[0].life = .Here(0.04); a.set(L_TITLE, fitted(.Title, title, TITLE_ROOM)) },
         .Nothing => a.set(L_MIDDLE, SAY_NOTHING_HERE.clone()),
     }
     a.subject = move s
@@ -190,6 +218,7 @@ pub fn Anatomy.step(mut a: Anatomy, dt: f64, gx: f64, gy: f64) {
     let slow = match a.frozen { .Some(at) => 1.0 + (FROZEN_SPEED - 1.0) * clamp01((a.now - at) / FREEZE_TIME), .None => 1.0 }
     let motion = dt * slow
     a.beatclock += motion
+    a.wander = if a.reduced { 0.0 } else { a.beatclock }
     a.gx = gx
     a.gy = gy
     if a.fresh_trail { a.trail = Trail { x: gx, y: gy, vx: 0.0, vy: 0.0 }; a.fresh_trail = false }
@@ -209,6 +238,7 @@ pub fn Anatomy.step(mut a: Anatomy, dt: f64, gx: f64, gy: f64) {
         if left { a.seat_files() }
         if right { a.seat_servers() }
     }
+    a.settle(dt)
     if a.gone is .Some(at) { if a.now - at > GONE_PAUSE && a.exit is .Staying { a.next = .Some(.Nothing); a.exit = .Swapping(a.now) } }
     if a.exit is .Swapping(at) {
         if a.now - at >= SWAP_TIME {
@@ -226,6 +256,30 @@ pub fn Anatomy.step(mut a: Anatomy, dt: f64, gx: f64, gy: f64) {
     if a.focus <= 0.0 && a.spot != a.pointed { a.spot = a.pointed; a.write_card() }
 }
 
+/// Lets the shape of the tree follow what is known. A frozen glass always takes the full shape, which leaves room for
+/// its buttons and cards.
+fn Anatomy.settle(mut a: Anatomy, dt: f64) {
+    if !a.taken { return }
+    let want = if a.frozen.is_some() { 1.0 } else { a.fullness() }
+    a.full += (want - a.full) * std.num.min(1.0, dt * 7.0)
+    if a.now < TWIG_START && !a.reduced { return }
+    let (p, f, s) = a.hidden()
+    let step = if a.reduced { MOST_TWIGS[1] } else { dt * TWIG_RATE }
+    for (i, n) in [(0u64, p), (1, f), (2, s)] {
+        let goal = std.num.min(MOST_TWIGS[i], n.to_f64())
+        a.twigs[i] = std.num.clamp(goal, a.twigs[i] - step, a.twigs[i] + step)
+    }
+}
+fn Anatomy.fullness(a: Anatomy) -> f64 {
+    let n: u64 = 0
+    for x in a.nodes { if x.life.is_here() { n += 1 } }
+    for x in a.leaves { if x.life.is_here() { n += 1 } }
+    for x in a.veins { if x.life.is_here() { n += 1 } }
+    if n <= 1 { return -1.0 }
+    // The heart is one of the nodes, and one item more is still almost nothing.
+    clamp01((n.to_f64() - 2.0) / (FULL_AT - 2.0))
+}
+
 fn over(l: Life, now: f64) -> bool { match l { .Leaving(at) => now - at >= RETREAT, _ => false } }
 
 /// Takes a snapshot. One that is not about the app in the picture is dropped, or kept until the old one has left.
@@ -241,6 +295,7 @@ pub fn Anatomy.take(mut a: Anatomy, move s: model.Snapshot) {
         return
     }
     let dt = if !a.taken || s.at_ns <= a.snap.at_ns { 0.0 } else { (s.at_ns - a.snap.at_ns).to_f64() / 1_000_000_000.0 }
+    let first = !a.taken
     a.snap = move s
     a.taken = true
     let old = std.mem.replace(mut a.cpu, [])
@@ -251,8 +306,10 @@ pub fn Anatomy.take(mut a: Anatomy, move s: model.Snapshot) {
     a.number_files()
     a.seat_files()
     a.seat_servers()
+    // The first look finds the tree in its shape. Only later changes are seen to move.
+    if first { a.full = a.fullness() }
     // A program that is no app has no name of its own until the kernel gives one.
-    if a.labels[L_TITLE].text.is_empty() { for p in a.snap.procs { if p.link == model.Link.Root { let s = fitted(.Title, p.name, 160.0); a.set(L_TITLE, move s); break } } }
+    if a.labels[L_TITLE].text.is_empty() { for p in a.snap.procs { if p.link == model.Link.Root { let s = fitted(.Title, p.name, TITLE_ROOM); a.set(L_TITLE, move s); break } } }
     a.write_heart()
     a.write_foot()
     a.write_side()
@@ -402,7 +459,7 @@ fn Anatomy.seat_files(mut a: Anatomy) {
         if shown { continue }
         if place == places { if oldest < places { a.leaves[oldest].life = .Leaving(a.now) }; continue }
         let born = a.birth(place, batch, FILE_START, FILE_STEP)
-        let (name_room, folder_room) = file_room(place)
+        let (name_room, folder_room) = side_room(place)
         let (name, folder) = (fitted(.Strong, f.name, name_room), fitted(.Small, f.folder, folder_room))
         a.leaves[place] = Leaf { life: .Here(born), id: f.id, seat: a.seat_of(f.owner), order: ranked[k].0 }
         a.set(L_FILE + place, move name)
@@ -443,7 +500,7 @@ fn Anatomy.seat_servers(mut a: Anatomy) {
             let v = a.snap.servers[ranked[k]]
             if v.id != a.veins[i].id { continue }
             found = true
-            let (name_room, detail_room) = server_room(i)
+            let (name_room, detail_room) = side_room(i)
             let detail = server_detail(v, detail_room)
             a.veins[i].seat = a.seat_of(v.owner)
             a.veins[i].strands = std.num.min(5, v.count.to_u64())
@@ -473,7 +530,7 @@ fn Anatomy.seat_servers(mut a: Anatomy) {
             break
         }
         let born = a.birth(place, batch, SERVER_START, SERVER_STEP)
-        let (name_room, detail_room) = server_room(place)
+        let (name_room, detail_room) = side_room(place)
         let (name, detail) = (fitted(.Strong, server_name(v.label, v.address, true), name_room), server_detail(v, detail_room))
         a.veins[place] = Vein { life: .Here(born), id: v.id, seat: a.seat_of(v.owner), strands: std.num.min(5, v.count.to_u64()), sent: pulse(v.sent), got: pulse(v.got) }
         a.set(L_SERVER + place, move name)
@@ -502,7 +559,7 @@ fn Anatomy.write_heart(mut a: Anatomy) {
     let (cpu, memory_sum, any): (f64, u64, bool) = (0.0, 0, false)
     for p in a.snap.procs { if p.readable { any = true; cpu += p.cpu; memory_sum += p.memory } }
     let system = a.snap.notes.contains(model.Note.SystemOwned)
-    let more = if system { wrap(.Body, SAY_SYSTEM_MORE, 170.0) } else { [] }
+    let more = if system { wrap(.Body, SAY_SYSTEM_MORE, SYSTEM_ROOM) } else { [] }
     a.set(L_STATS, if system { SAY_SYSTEM.clone() } else if any { "CPU ${percent(cpu)}  ${memory(memory_sum)}" } else { "" })
     for i in 0..2 { a.set(L_MORE + i, if i < more.len() { more[i].clone() } else { "" }) }
 }
@@ -526,10 +583,12 @@ pub fn Anatomy.hidden(a: Anatomy) -> (u64, u64, u64) {
     (p, f, s)
 }
 
-/// The message in the right column, if there is one.
+/// What an empty side says, if it has something to say.
 fn Anatomy.write_side(mut a: Anatomy) {
     let limited = a.snap.notes.contains(model.Note.FlowsLimited)
     let text = if limited { SAY_FLOWS_LIMITED } else if a.snap.flows_ready && a.snap.servers.is_empty() { SAY_NO_CONNECTIONS } else { "" }
-    let lines = wrap(.Small, text, SIDE_ROOM)
+    let lines = wrap(.Body, text, SIDE_ROOM)
     for i in 0..3 { a.set(L_SIDE + i, if i < lines.len() { lines[i].clone() } else { "" }) }
+    let bare = a.snap.files.is_empty() && !a.snap.notes.contains(model.Note.SystemOwned)
+    a.set(L_NO_FILES, if bare { SAY_NO_FILES.clone() } else { "" })
 }

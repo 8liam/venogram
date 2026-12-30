@@ -4,24 +4,27 @@ namespace venogram
 @derive(Copy) @repr(C) pub struct Clear { pub r: f64, pub g: f64, pub b: f64, pub a: f64 }
 
 /// Room around the glass for its shadow.
-pub const PAD: f64 = 24.0
+pub const PAD: f64 = 30.0
 /// Width of everything drawn for one glass.
 pub const SIZE: f64 = 2.0 * anatomy.RADIUS + 2.0 * PAD
 /// The same for a glass of another radius.
 pub fn breadth(radius: f64) -> f64 { 2.0 * radius + 2.0 * PAD }
-/// Darkness of the film over a live view, and alone.
-pub const FILM: f64 = 0.70
-pub const FILM_ALONE: f64 = 0.92
-/// `MTLPixelFormatBGRA8Unorm` and `MTLPixelFormatR8Unorm`.
+/// `MTLPixelFormatBGRA8Unorm`, `MTLPixelFormatR8Unorm` and `MTLPixelFormatRGBA16Float`.
 pub const BGRA8: u64 = 80
 pub const R8: u64 = 10
+const HALF4: u64 = 115
+/// `MTLTextureUsageRenderTarget` and `MTLTextureUsageShaderRead`.
+pub const DRAW_AND_READ: u64 = 4 | 1
 /// `setVertexBytes` takes 4 KB at most, which is 64 instances of 64 bytes.
 const BATCH: u64 = 64
-/// Corners of a vein's ribbon: 41 pairs.
-const RIBBON: u64 = 82
+/// Corners of a vessel's ribbon: 49 pairs and one beyond each end.
+const RIBBON: u64 = 102
 const QUAD: u64 = 4
 const TRIANGLE: u64 = 3
 const TRIANGLE_STRIP: u64 = 4
+
+/// Clears to nothing.
+pub const NOTHING: Clear = Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
 
 pub shareable extern service Mtl {
     @objc_class("MTLRenderPipelineDescriptor") fn c_pipe() -> Obj
@@ -56,40 +59,53 @@ pub shareable extern service Mtl {
     @objc("setDestinationAlphaBlendFactor:") fn dst_a(a: Obj, f: u64)
     @objc("endEncoding") fn end_encoding(e: Obj)
     @objc("commit") fn commit(b: Obj)
+    @objc("setUsage:") fn set_usage(d: Obj, u: u64)
 }
 
 /// The graphics card with everything compiled for it. Metal objects may be used from any thread.
-@derive(Copy) pub struct Renderer { pub dev: Obj, pub queue: Obj, glass: Obj, vein: Obj, dot: Obj, icon: Obj, text: Obj, plate: Obj }
+@derive(Copy) pub struct Renderer { pub dev: Obj, pub queue: Obj, glass: Obj, vessel: Obj, mark: Obj, icon: Obj, text: Obj, plate: Obj }
 
 /// Nothing when the Mac has no usable graphics card or its driver refuses the shaders.
 pub fn Renderer.new() -> Option<Renderer> needs { Base, Mtl, Os } {
     let .Some(dev) = Os.device() else { return .None }
     let err: Option<Obj> = .None
     let .Some(lib) = Mtl.library(dev, ns(SHADER), .None, mut err) else { return .None }
-    let .Some(glass) = pipe(dev, lib, "lens") else { return .None }
-    let .Some(vein) = pipe(dev, lib, "vein") else { return .None }
-    let .Some(dot) = pipe(dev, lib, "dot") else { return .None }
-    let .Some(icon) = pipe(dev, lib, "icon") else { return .None }
-    let .Some(text) = pipe(dev, lib, "text") else { return .None }
-    let .Some(plate) = pipe(dev, lib, "plate") else { return .None }
-    .Some(Renderer { dev, queue: Mtl.queue(dev), glass, vein, dot, icon, text, plate })
+    let .Some(glass) = pipe(dev, lib, "lens", BGRA8, OVER) else { return .None }
+    let .Some(vessel) = pipe(dev, lib, "vessel", HALF4, ADD) else { return .None }
+    let .Some(mark) = pipe(dev, lib, "mark", BGRA8, OVER) else { return .None }
+    let .Some(icon) = pipe(dev, lib, "icon", BGRA8, OVER) else { return .None }
+    let .Some(text) = pipe(dev, lib, "text", BGRA8, OVER) else { return .None }
+    let .Some(plate) = pipe(dev, lib, "plate", BGRA8, OVER) else { return .None }
+    .Some(Renderer { dev, queue: Mtl.queue(dev), glass, vessel, mark, icon, text, plate })
 }
 
-/// Colours arrive multiplied by their alpha: source factor one, destination factor one minus alpha.
-fn pipe(dev: Obj, lib: Obj, name: str) -> Option<Obj> needs { Base, Mtl } {
+/// `MTLBlendFactor` for what is there already. Colours arrive multiplied by their alpha, so one minus alpha lays them
+/// over it, and one adds them to it.
+const OVER: u64 = 5
+const ADD: u64 = 1
+fn pipe(dev: Obj, lib: Obj, name: str, format: u64, below: u64) -> Option<Obj> needs { Base, Mtl } {
     let d = Base.new(Mtl.c_pipe())
     Mtl.set_vs(d, Mtl.function(lib, ns("vs_$name")))
     Mtl.set_fs(d, Mtl.function(lib, ns("fs_$name")))
     let a = Mtl.at(Mtl.attachments(d), 0)
-    Mtl.set_format(a, BGRA8)
+    Mtl.set_format(a, format)
     Mtl.blend(a, true)
     Mtl.src_rgb(a, 1)
     Mtl.src_a(a, 1)
-    Mtl.dst_rgb(a, 5)
-    Mtl.dst_a(a, 5)
+    Mtl.dst_rgb(a, below)
+    Mtl.dst_a(a, below)
     let err: Option<Obj> = .None
     Mtl.pipeline(dev, d, mut err)
 }
+
+/// Where the vessels of one glass add up before they are drawn: bone in one texture, blood in the other.
+@derive(Copy) pub struct Dye { bones: Obj, veins: Obj }
+pub fn Dye.new(dev: Obj, px: u64) -> Dye needs { Ct, Mtl } {
+    let d = Ct.tex_desc(Ct.c_texdesc(), HALF4, px, px, false)
+    Mtl.set_usage(d, DRAW_AND_READ)
+    Dye { bones: Ct.new_texture(dev, d), veins: Ct.new_texture(dev, d) }
+}
+pub fn Dye.free(d: Dye) needs { Rt } { Rt.release(d.bones); Rt.release(d.veins) }
 
 /// What the shaders know about the glass as a whole.
 @derive(Copy) pub struct Light {
@@ -99,13 +115,14 @@ fn pipe(dev: Obj, lib: Obj, name: str) -> Option<Obj> needs { Base, Mtl } {
     pub scale: f64,
     /// Size of the glass within its picture. On screen the layer is scaled instead, so this is 1.
     pub open: f64,
-    pub film: f64,
+    /// Whether there is no live view below, so that the film has to be dark by itself.
+    pub alone: bool,
     /// Radius of the glass in points. Smaller than usual, everything in it looks bigger.
     pub radius: f64,
-    /// 1, or 0 to keep the links still.
+    /// 1, or 0 to keep the vessels still.
     pub wave: f64,
 }
-fn uniforms(l: Light) -> [f32; 8] { [l.t.to_f32(), l.scale.to_f32(), breadth(l.radius).to_f32(), l.radius.to_f32(), l.open.to_f32(), l.film.to_f32(), l.wave.to_f32(), 0.0] }
+fn uniforms(l: Light) -> [f32; 8] { [l.t.to_f32(), l.scale.to_f32(), breadth(l.radius).to_f32(), l.radius.to_f32(), l.open.to_f32(), if l.alone { 1.0 } else { 0.0 }, l.wave.to_f32(), anatomy.RIM.to_f32()] }
 
 fn draw(en: Obj, p: Obj, v: Vec<anatomy.Inst>, corners: u64) needs { Mtl } {
     if v.is_empty() { return }
@@ -119,9 +136,8 @@ fn draw(en: Obj, p: Obj, v: Vec<anatomy.Inst>, corners: u64) needs { Mtl } {
     }
 }
 
-/// Encodes one picture of the glass and its contents into `target`. Words must be fitted to `glyphs` already.
-pub fn Renderer.paint(r: Renderer, cb: Obj, target: Obj, clear: Clear, light: Light, f: anatomy.Frame, sheet: Sheet, icon: Option<Obj>, glyphs: Obj) needs { Mtl } {
-    let u = uniforms(light)
+/// Starts drawing into `target`, which is cleared first.
+fn begin(cb: Obj, target: Obj, clear: Clear, u: [f32; 8]) -> Obj needs { Mtl } {
     let rp = Mtl.pass(Mtl.c_pass())
     let a = Mtl.at(Mtl.attachments(rp), 0)
     Mtl.set_target(a, target)
@@ -131,10 +147,24 @@ pub fn Renderer.paint(r: Renderer, cb: Obj, target: Obj, clear: Clear, light: Li
     let en = Mtl.encoder(cb, rp)
     Mtl.set_vbytes(en, u, 32, 0)
     Mtl.set_fbytes(en, u, 32, 0)
+    en
+}
+
+/// Encodes one picture of the glass and its contents into `target`. Words must be fitted to `glyphs` already.
+pub fn Renderer.paint(r: Renderer, cb: Obj, target: Obj, clear: Clear, light: Light, f: anatomy.Frame, sheet: Sheet, icon: Option<Obj>, glyphs: Obj, dye: Dye) needs { Mtl } {
+    let u = uniforms(light)
+    let bones = begin(cb, dye.bones, NOTHING, u)
+    draw(bones, r.vessel, f.bones, RIBBON)
+    Mtl.end_encoding(bones)
+    let veins = begin(cb, dye.veins, NOTHING, u)
+    draw(veins, r.vessel, f.veins, RIBBON)
+    Mtl.end_encoding(veins)
+    let en = begin(cb, target, clear, u)
     Mtl.set_pipeline(en, r.glass)
+    Mtl.set_texture(en, dye.bones, 0)
+    Mtl.set_texture(en, dye.veins, 1)
     Mtl.draw(en, TRIANGLE, 0, 3)
-    draw(en, r.vein, f.links, RIBBON)
-    draw(en, r.dot, f.dots, QUAD)
+    draw(en, r.mark, f.marks, QUAD)
     if icon is .Some(t) { Mtl.set_texture(en, t, 0); draw(en, r.icon, f.icon, QUAD) }
     Mtl.set_texture(en, glyphs, 0)
     draw(en, r.text, sheet.words, QUAD)

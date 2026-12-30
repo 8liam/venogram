@@ -1,18 +1,19 @@
-/// Springs, beats, easing and the bend of the glass. All pure: time comes in as an argument.
+/// Springs, beats, easing and the size of the glass. All pure: time comes in as an argument.
 namespace anatomy
 
-/// Radius of the glass in points.
-pub const RADIUS: f64 = 250.0
-/// The glass shows the window at `r * ZOOM * (1 - BEND * r^POWER)` for r from 0 to 1. The warp mesh and the shader use the same curve.
-pub const ZOOM: f64 = 0.95
-pub const BEND: f64 = 0.135
-pub const POWER: f64 = 6.0
+/// Radius of the glass in points, how much of that is its polished rim, and the film inside it.
+pub const RADIUS: f64 = 290.0
+pub const RIM: f64 = 15.0
+pub const FILM_RADIUS: f64 = RADIUS - RIM
 
 /// How fast the anatomy catches up with the glass, and how far it may trail.
 const DRIFT: f64 = 4.6
-const LEASH: f64 = 58.0
+const LEASH: f64 = 38.0
 
 pub fn clamp01(x: f64) -> f64 { std.num.max(0.0, std.num.min(1.0, x)) }
+fn mix(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+/// A fixed number from 0 to 1 for item `i`. `k` picks another row of them.
+fn scatter(i: u64, k: f64) -> f64 { let x = std.f64.sin(i.to_f64() * 12.9898 + k * 78.233) * 43758.5453; x - std.f64.floor(x) }
 /// Fast, then settling: how far something that started at `at` and lasts `len` has come.
 fn grow(t: f64, at: f64, len: f64) -> f64 { let k = 1.0 - clamp01((t - at) / len); 1.0 - k * k * k }
 /// Lands a little past 1 and settles, in 0.26.
@@ -26,27 +27,13 @@ fn beat_strength(cpu: f64) -> f64 { std.num.min(1.0, 2.2 * cpu) }
 /// Brightness of a pulse for bytes a second. No traffic, no pulse.
 fn pulse(rate: f64) -> f64 { if rate <= 0.0 { 0.0 } else { clamp01(std.f64.log10(1.0 + rate / 100.0) / 4.0) } }
 /// Radius of a process node for its memory.
-fn node_radius(memory: u64) -> f64 { 3.4 + 3.4 * clamp01(std.f64.log2(1.0 + memory.to_f64() / 67108864.0) / 5.0) }
+fn node_radius(memory: u64) -> f64 { 7.0 + 9.0 * clamp01(std.f64.log2(1.0 + memory.to_f64() / 67108864.0) / 5.0) }
 
 /// Opening size of the glass: a spring that passes 1 slightly and settles in about 0.35.
 pub fn opening(t: f64) -> f64 {
     let (w, z): (f64, f64) = (17.0, 0.74)
     let d = w * std.f64.sqrt(1.0 - z * z)
     1.0 - std.f64.exp(-z * w * t) * (std.f64.cos(d * t) + z * w / d * std.f64.sin(d * t))
-}
-
-/// Where the glass shows a point that lies at (x, y) behind it: the inverse of the curve above, as in the shader.
-pub fn bend(x: f64, y: f64) -> (f64, f64) {
-    let l = std.f64.sqrt(x * x + y * y)
-    let s = l / RADIUS
-    if s < 0.0001 { return (x, y) }
-    let r = std.num.min(s / ZOOM, 0.98)
-    for _ in 0..4 {
-        let k = BEND * std.f64.pow(r, POWER)
-        r -= (r * ZOOM * (1.0 - k) - s) / std.num.max(ZOOM * (1.0 - (POWER + 1.0) * k), 0.12)
-        r = std.num.clamp(r, 0.0, 1.15)
-    }
-    (x * r * RADIUS / l, y * r * RADIUS / l)
 }
 
 /// A critically damped spring that follows the glass on a leash.

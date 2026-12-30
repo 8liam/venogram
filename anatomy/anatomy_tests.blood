@@ -19,7 +19,7 @@ fn sample(at: f64, procs: u64, files: u64, servers: u64) -> model.Snapshot {
 }
 fn opened(move title: str) -> Anatomy { let a = Anatomy.new(); a.open(.App { pid: 7, title: move title }, false); a }
 fn run(mut a: Anatomy, seconds: f64) { for _ in 0..(seconds * 60.0).to_u64() { a.step(1.0 / 60.0, 0.0, 0.0) } }
-fn proc_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for i in 1..7 { v.push(if a.nodes[i].life.is_here() { a.nodes[i].id } else { 0 }) }; v }
+fn proc_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for i in 1..=SIDES { v.push(if a.nodes[i].life.is_here() { a.nodes[i].id } else { 0 }) }; v }
 fn file_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for l in a.leaves { v.push(if l.life.is_here() { l.id } else { 0 }) }; v }
 fn server_ids(a: Anatomy) -> Vec<u64> { let v: Vec<u64> = []; for l in a.veins { v.push(if l.life.is_here() { l.id } else { 0 }) }; v }
 
@@ -27,15 +27,15 @@ test "items keep their places and the counts add up" {
     let a = opened("Sample")
     a.take(sample(0.0, 11, 9, 7))
     let (p, f, s) = (proc_ids(a), file_ids(a), server_ids(a))
-    assert p == [2, 3, 4, 5, 6, 7]
-    assert f == [101, 102, 103, 104, 105, 106]
+    assert p == [2, 3, 4, 5, 6]
+    assert f == [101, 102, 103, 104, 105]
     assert s == [1, 2, 3, 4, 5]
-    assert a.hidden() == (4, 3, 2)
+    assert a.hidden() == (5, 4, 2)
     for k in 1..20 { run(mut a, 0.25); a.take(sample(k.to_f64() * 0.25, 11, 9, 7)) }
     assert proc_ids(a) == p
     assert file_ids(a) == f
     assert server_ids(a) == s
-    assert a.labels[L_FOOT].text == "+4 processes  +3 files  +2 servers"
+    assert a.labels[L_FOOT].text == "+5 processes  +4 files  +2 servers"
     assert a.new_files == 0 && a.new_servers == 0
 }
 
@@ -51,7 +51,7 @@ test "a process enters only after beating the lowest by half for a second" {
         run(mut a, 0.25)
     }
     assert entered >= 3.0 && entered < 5.0
-    assert !proc_ids(a).contains(7)
+    assert !proc_ids(a).contains(6)
 }
 
 test "a new file and a new server arrive with a sound, and gone ones leave" {
@@ -68,10 +68,10 @@ test "a new file and a new server arrive with a sound, and gone ones leave" {
     assert file_ids(a).contains(200)
     assert a.new_files == 1
     a.take(sample(3.0, 1, 0, 0))
-    assert file_ids(a) == [0, 0, 0, 0, 0, 0]
+    assert file_ids(a) == [0, 0, 0, 0, 0]
     run(mut a, 0.3)
     for l in a.leaves { assert l.life.is_free() }
-    assert a.labels[L_SIDE].text.starts_with("No open")
+    assert a.labels[L_SIDE].text == SAY_NO_CONNECTIONS && a.labels[L_NO_FILES].text == SAY_NO_FILES
     assert a.labels[L_FOOT].text.is_empty()
 }
 
@@ -89,7 +89,7 @@ test "a process we may not read yields no number" {
     a.frame(mut f)
     assert a.labels[L_STATS].text == "Owned by the system."
     for w in f.words { for c in a.labels[w.label()].text.chars() { assert c < '0' || c > '9' } }
-    for l in process_card(model.Proc { readable: false, ..proc(5, 1, 0.77) }, "Agent") { assert !l.contains("CPU ") && !l.contains("77") || l.contains("does not share") }
+    for l in process_card(model.Proc { readable: false, ..proc(5, 1, 0.77) }, "Agent").lines { assert !l.contains("CPU ") && !l.contains("77") || l.contains("does not share") }
     assert a.nodes[0].want_cpu == 0.0
 }
 
@@ -102,9 +102,9 @@ test "no traffic, no pulse" {
     run(mut a, 1.0)
     let f = Frame.new()
     a.frame(mut f)
-    assert f.links.len() == 4
-    assert f.links[0].v[13] > 0.0 && f.links[0].v[14] > 0.0
-    assert f.links[2].v[13] == 0.0 && f.links[2].v[14] == 0.0
+    assert f.veins.len() == 4
+    assert f.veins[0].v[12] > 0.0 && f.veins[0].v[13] > 0.0
+    assert f.veins[2].v[12] == 0.0 && f.veins[2].v[13] == 0.0
 }
 
 test "the same input gives the same frame, and frames allocate nothing" {
@@ -123,8 +123,9 @@ test "the same input gives the same frame, and frames allocate nothing" {
     assert std.perf.heap_allocs() == before
     for i in 0..1000 { b.step(1.0 / 60.0, i.to_f64() * 3.0, 0.0) }
     b.frame(mut g)
-    assert f.links.len() == g.links.len() && f.words.len() == g.words.len()
-    for i in 0..f.links.len() { for k in 0..16 { assert f.links[i].v[k] == g.links[i].v[k] } }
+    assert f.bones.len() == g.bones.len() && f.veins.len() == g.veins.len() && f.words.len() == g.words.len()
+    for i in 0..f.bones.len() { for k in 0..16 { assert f.bones[i].v[k] == g.bones[i].v[k] } }
+    for i in 0..f.veins.len() { for k in 0..16 { assert f.veins[i].v[k] == g.veins[i].v[k] } }
 }
 
 test "moving to another app lets the old one leave first" {
@@ -138,7 +139,7 @@ test "moving to another app lets the old one leave first" {
     assert a.pid() == 8 && a.labels[L_TITLE].text == "Sample"
     run(mut a, 0.2)
     assert a.labels[L_TITLE].text == "Other"
-    assert file_ids(a) == [101, 0, 0, 0, 0, 0]
+    assert file_ids(a) == [101, 0, 0, 0, 0]
     a.swap(.Nothing)
     run(mut a, 0.2)
     assert a.labels[L_MIDDLE].text == "Move over a window"
@@ -161,21 +162,21 @@ test "an app that quits says so and leaves" {
 /// Box of a word on screen, as the shader places it.
 fn box_of(a: Anatomy, w: Inst) -> (f64, f64, f64, f64) {
     let t = a.labels[w.label()]
-    let (ax, ay) = bend(w.v[12].to_f64(), w.v[13].to_f64())
+    let (ax, ay) = (w.v[12].to_f64(), w.v[13].to_f64())
     let wide = width(t.face, t.text)
     let x = ax + w.v[0].to_f64() - w.v[2].to_f64() * wide
     let y = ay + w.v[1].to_f64()
     (x, y, x + wide, y + t.face.height())
 }
 
-/// Every label that crosses the rim or another label.
+/// Every label that reaches the rim or another label.
 fn clashes(a: Anatomy, words: Vec<Inst>) -> str {
     let out = ""
     for i in 0..words.len() {
         let (x0, y0, x1, y1) = box_of(a, words[i])
         for (x, y) in [(x0, y0), (x0, y1), (x1, y0), (x1, y1)] {
             let r = std.f64.sqrt(x * x + y * y)
-            if r > RADIUS - 2.0 { out.push("outside ${a.labels[words[i].label()].text} at $x $y\n") }
+            if r > FILM_RADIUS - 3.0 { out.push("outside ${a.labels[words[i].label()].text} at $x $y\n") }
         }
         for k in 0..i {
             let (u0, v0, u1, v1) = box_of(a, words[k])
@@ -203,7 +204,7 @@ test "no label crosses the rim or another label" {
     run(mut a, 1.5)
     let f = Frame.new()
     a.frame(mut f)
-    assert f.words.len() == 3 + 6 + 12 + 10
+    assert f.words.len() == 3 + 5 + 10 + 10
     assert clashes(a, f.words) == ""
 }
 
@@ -227,8 +228,8 @@ test "a frozen glass shows a card inside the rim for every item" {
     a.freeze("14:02:07")
     assert a.labels[L_FOOT].text == "Frozen 14:02:07"
     let f = Frame.new()
-    for i in 0..18 {
-        let s: Spot = if i < 7 { .Proc(i) } else if i < 13 { .File(i - 7) } else { .Server(i - 13) }
+    for i in 0..SPOTS {
+        let s = spot_number(i)
         let (x, y) = a.spot_at(s)
         run(mut a, 0.2)
         a.point(x, y)
@@ -238,14 +239,23 @@ test "a frozen glass shows a card inside the rim for every item" {
         assert clashes(a, f.notes) == ""
         let c = f.plates[f.plates.len() - 1]
         assert c.v[6] == 0.0
+        // It hides neither the heart nor the item, and its text ends inside it.
+        let (hx, hy, half) = a.heart_at(a.pose())
+        assert c.v[1].to_f64() - c.v[3].to_f64() > hy + half * 0.8 || std.f64.abs(c.v[0].to_f64() - hx) > half + c.v[2].to_f64()
+        assert std.f64.abs(c.v[0].to_f64() - x) > c.v[2].to_f64() || std.f64.abs(c.v[1].to_f64() - y) > c.v[3].to_f64()
+        for w in f.notes { if w.label() >= L_CARD { let (x0, y0, x1, _) = box_of(a, w); assert x0 > (c.v[0] - c.v[2]).to_f64() + 8.0 && x1 < (c.v[0] + c.v[2]).to_f64() - 8.0 && y0 > (c.v[1] - c.v[3]).to_f64() + 6.0 } }
         for (dx, dy) in [(c.v[2], c.v[3]), (c.v[2], -c.v[3])] {
             let (ex, ey) = (std.f64.abs(c.v[0].to_f64()) + dx.to_f64(), c.v[1].to_f64() + dy.to_f64())
-            assert std.f64.sqrt(ex * ex + ey * ey) < RADIUS - 6.0
+            assert std.f64.sqrt(ex * ex + ey * ey) < FILM_RADIUS - 4.0
         }
     }
-    a.point(140.0, -167.0)
-    assert button_under(140.0, -167.0) == Option.Some(Button.Close)
-    assert a.labels[L_HINT].text == "Close"
+    // The buttons say what they do and cover no label.
+    a.point(136.0, -150.0)
+    assert button_under(136.0, -150.0) == Option.Some(Button.Close) && button_under(-136.0, -150.0) == Option.Some(Button.Save)
+    run(mut a, 0.5)
+    a.frame(mut f)
+    for w in f.notes { f.words.push(w) }
+    assert f.notes.len() == 2 && clashes(a, f.words) == ""
 }
 
 test "scrolling a frozen glass turns the page on one side" {
@@ -255,14 +265,14 @@ test "scrolling a frozen glass turns the page on one side" {
     a.freeze("14:02:07")
     a.page(-50.0, true)
     run(mut a, 0.5)
-    assert file_ids(a) == [107, 108, 109, 0, 0, 0]
+    assert file_ids(a) == [106, 107, 108, 109, 0]
     assert server_ids(a) == [1, 2, 3, 4, 5]
     a.page(50.0, true)
     run(mut a, 0.5)
     assert server_ids(a) == [6, 7, 0, 0, 0]
     a.page(-50.0, true)
     run(mut a, 0.5)
-    assert file_ids(a) == [101, 102, 103, 104, 105, 106]
+    assert file_ids(a) == [101, 102, 103, 104, 105]
     assert a.new_files == 0
 }
 
@@ -274,32 +284,43 @@ test "names, rates and paths are shortened as designed" {
     assert helper_name("Sample", "Sample") == "Sample"
     assert server_name(.Network("Amazon AWS"), "", false) == "Amazon AWS network"
     assert publisher("Amazon CloudFront") == "Amazon"
-    let lines = path_lines(.Small, "/Users/someone/A folder with a long name/Another folder with a long name/And one more/note.txt", 226.0)
+    let lines = path_lines(.Small, "/Users/someone/A folder with a long name/Another folder with a long name/And one more/note.txt", CARD_ROOM)
     assert lines.len() == 2
-    for l in lines { assert width(.Small, l) <= 226.0 }
+    for l in lines { assert width(.Small, l) <= CARD_ROOM }
     assert lines[0].starts_with("/Users/someone") && lines[1].ends_with("note.txt")
 }
 
-test "reduced motion shows links whole and draws no rings" {
+test "reduced motion shows vessels whole and draws no rings" {
     let a = Anatomy.new()
     a.open(.App { pid: 7, title: "Sample" }, true)
     a.take(sample(0.0, 3, 3, 3))
     run(mut a, 0.32)
     let f = Frame.new()
     a.frame(mut f)
-    for l in f.links { assert l.v[12] == 1.0 }
-    for d in f.dots { assert d.v[13] == 0.0 }
+    assert !f.bones.is_empty() && !f.veins.is_empty()
+    for l in f.bones { assert l.v[10].to_f64() == FULL_FRONT.to_f32().to_f64() }
+    for l in f.veins { assert l.v[10].to_f64() == FULL_FRONT.to_f32().to_f64() }
+    for d in f.marks { assert d.v[13] == 0.0 }
+    // They fade when the glass shuts, and do not run back.
+    let lit = f.bones[0].v[11]
+    a.close()
+    run(mut a, 0.05)
+    a.frame(mut f)
+    assert !f.bones.is_empty() && f.bones[0].v[11] < lit
+    for l in f.bones { assert l.v[10].to_f64() == FULL_FRONT.to_f32().to_f64() }
 }
 
 test "a card says what it is about and nothing more" {
     let p = process_card(model.Proc { pid: 41, name: "Renderer", cpu: 0.22, memory: 312 * 1048576, link: .Responsible, ..proc(5, 1, 0.0) }, "Renderer")
-    assert p == ["Renderer", "Pid 41", "CPU 22%  312 MB", "Working for this app, according to macOS", "/Applications/Sample.app/Worker5"]
-    assert file_card(file(3, 1), "Renderer") == ["note 3.txt", "/tmp/Folder 3/note 3.txt", "Open in Renderer"]
+    assert p.lines == ["Renderer", "Pid 41", "CPU 22%  312 MB", "Working for this app, according to", "macOS", "/Applications/Sample.app/", "Worker5"]
+    assert file_card(file(3, 1), "Renderer").lines == ["note 3.txt", "/tmp/Folder 3/note 3.txt", "Open in Renderer"]
     let bare = server_card(model.Server { count: 1, ..server(9, 1, 4000.0) }, "Networking")
-    assert bare == ["198.51.100.9", "198.51.100.9, port 443, TCP", "1 connection from Networking", "In 4 KB/s, out 4 KB/s", "Shows where it connects, not what it", "sends."]
+    assert bare.lines == ["198.51.100.9", "198.51.100.9", "Port 443, TCP", "1 connection from Networking", "In 4 KB/s, out 4 KB/s", "Shows where it connects, not", "what it sends."]
+    assert bare.fine == 5
     let known = server_card(model.Server { label: .Network("Amazon AWS"), count: 3, ..server(9, 1, -1.0) }, "Networking")
-    assert known[0] == "Amazon AWS network" && known[2] == "3 connections from Networking"
-    assert known[3] == "This address is in a range Amazon" && known.len() == 8
+    assert known.lines[0] == "Amazon AWS network" && known.lines[3] == "3 connections from Networking"
+    assert known.lines[4].starts_with("Amazon publishes this address") && known.fine == 4
+    assert known.lines[known.lines.len() - 1].ends_with("sends.")
 }
 
 test "a reel plays back what was seen, also after more than eight seconds" {
@@ -324,11 +345,59 @@ test "a reel plays back what was seen, also after more than eight seconds" {
         assert std.f64.abs(p.age - seconds) < 0.001
         let again = Frame.new()
         p.anatomy.frame(mut again)
-        assert again.words.len() == shown.words.len() && again.links.len() == shown.links.len()
-        for i in 0..again.links.len() { for k in 0..16 { assert std.f64.abs((again.links[i].v[k] - shown.links[i].v[k]).to_f64()) < 0.01 } }
+        assert again.words.len() == shown.words.len() && again.bones.len() == shown.bones.len() && again.veins.len() == shown.veins.len()
+        for i in 0..again.veins.len() { for k in 0..16 { assert std.f64.abs((again.veins[i].v[k] - shown.veins[i].v[k]).to_f64()) < 0.01 } }
         // At another rate it ends in the same place.
         let .Some(q) = r.play() else { assert false; return }
         for _ in 0..frames / 2 { q.advance(1.0 / 30.0) }
         assert std.f64.abs(q.age - seconds) < 0.02
     }
+}
+
+test "every item that is not drawn is a twig, and nothing else is" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 8, 12, 6))
+    run(mut a, 1.5)
+    let f = Frame.new()
+    a.frame(mut f)
+    // 5 stems and 2 twigs, 5 branches and 7 twigs. Then 5 veins of 2 strands and 1 twig.
+    assert a.hidden() == (2, 7, 1)
+    assert f.bones.len() == 5 + 2 + 5 + 7 && f.veins.len() == 10 + 1
+    a.take(crowded())
+    run(mut a, 1.5)
+    a.frame(mut f)
+    assert f.bones.len() == 5 + 15 + 5 + 50 && f.veins.len() == 10 + 7
+    a.take(sample(3.0, 2, 1, 0))
+    run(mut a, 1.0)
+    a.frame(mut f)
+    assert f.bones.len() == 1 + 1 && f.veins.is_empty()
+}
+
+test "a twig starts on its branch" {
+    let k = Curve { x0: 0.0, y0: -110.0, bx: 4.0, by: -40.0, cx: 40.0, cy: -30.0, x1: 104.0, y1: 8.0 }
+    let out: Vec<Inst> = []
+    twigs(mut out, k, 2, 30.0, 1.0, 1.0, 0.4, 3.0)
+    assert out.len() == 6
+    for i in out {
+        let near: f64 = 1000.0
+        for n in 0..=400 { let (x, y) = k.at(n.to_f64() / 400.0, 0.4, 3.0); near = std.num.min(near, std.f64.abs(x - i.v[0].to_f64()) + std.f64.abs(y - i.v[1].to_f64())) }
+        assert near < 0.6
+    }
+}
+
+test "the shape of the tree follows the data without jumping" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 2, 0, 0))
+    let few = a.heart_at(a.pose())
+    assert few.1 == HEART_FEW.0 && few.2 == HEART_FEW.1
+    run(mut a, 1.0)
+    a.take(sample(1.0, 6, 5, 5))
+    let y = a.heart_at(a.pose()).1
+    for _ in 0..120 {
+        run(mut a, 0.017)
+        let now = a.heart_at(a.pose()).1
+        assert now <= y && y - now < 9.0
+        y = now
+    }
+    assert std.f64.abs(y - HEART_FULL.0) < 0.5
 }

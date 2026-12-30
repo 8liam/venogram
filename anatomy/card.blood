@@ -1,34 +1,47 @@
 /// The frozen glass: its ring, its two buttons, and the card for the item under the pointer.
 namespace anatomy
 
-const CARD_WIDTH: f64 = 250.0
-const CARD_PADDING: f64 = 12.0
-const CARD_RADIUS: f64 = 10.0
-const CARD_LINE: f64 = 14.0
-const CARD_HEAD: f64 = 17.0
-const CARD_GAP: f64 = 16.0
+const CARD_WIDTH: f64 = 226.0
+const CARD_PADDING: f64 = 14.0
+const CARD_RADIUS: f64 = 11.0
+/// Heights of the name, of a line and of a line of small print, and the gap before the small print.
+const CARD_HEAD: f64 = 22.0
+const CARD_LINE: f64 = 16.0
+const CARD_FINE: f64 = 15.0
+const CARD_GAP: f64 = 9.0
+/// An empty line sets two notes apart.
+const CARD_BREAK: f64 = 6.0
 const CARD_ROOM: f64 = CARD_WIDTH - 2.0 * CARD_PADDING
-const BUTTON_X: f64 = 140.0
-const BUTTON_Y: f64 = -167.0
-const BUTTON_RADIUS: f64 = 14.0
-const RING_INSET: f64 = 5.0
+/// A card lies in one of two pockets, beside the trunk and on the side away from its item, so that the item, its vessel
+/// and the heart stay in view.
+const POCKET: (f64, f64) = (135.0, 6.0)
+/// The two buttons, left and right of the heart.
+const BUTTON_PLACE: (f64, f64) = (136.0, -150.0)
+const BUTTON_HALF: (f64, f64) = (52.0, 17.0)
+const BUTTON_SIGN: f64 = -30.0
+const BUTTON_WORD: f64 = -16.0
+const SIGN_SIZE: f64 = 5.0
+const RING_WIDTH: f64 = 2.0
 
-fn Button.x(b: Button) -> f64 { match b { .Save => -BUTTON_X, .Close => BUTTON_X } }
+fn Button.x(b: Button) -> f64 { match b { .Save => -BUTTON_PLACE.0, .Close => BUTTON_PLACE.0 } }
 
-/// Every line of the card for `s`. The first is the name.
-fn Anatomy.card_text(a: Anatomy, s: Spot) -> Vec<str> {
+/// What a card says. The first line is the name, and lines from `fine` on are small print.
+pub struct Card { pub lines: Vec<str>, pub fine: u64 }
+fn plain(move lines: Vec<str>) -> Card { let n = lines.len(); Card { lines: move lines, fine: n } }
+
+fn Anatomy.card_text(a: Anatomy, s: Spot) -> Card {
     match s {
         .Proc(i) => {
             for p in a.snap.procs { if p.id == a.nodes[i].id { return process_card(p, if i == 0 && !a.snap_title().is_empty() { a.snap_title() } else { p.name.clone() }) } }
-            []
+            plain([])
         },
         .File(i) => {
             for f in a.snap.files { if f.id == a.leaves[i].id { return file_card(f, a.owner_name(f.owner)) } }
-            []
+            plain([])
         },
         .Server(i) => {
             for v in a.snap.servers { if v.id == a.veins[i].id { return server_card(v, a.owner_name(v.owner)) } }
-            []
+            plain([])
         },
     }
 }
@@ -38,7 +51,7 @@ fn Anatomy.owner_name(a: Anatomy, id: u64) -> str {
     "another process"
 }
 
-fn heading(s: str) -> str { fitted_whole(.Strong, s, CARD_ROOM) }
+fn heading(s: str) -> str { fitted_whole(.Head, s, CARD_ROOM) }
 /// Cuts the middle only when the text does not fit.
 fn fitted_whole(f: Face, s: str, room: f64) -> str {
     let n = length(s)
@@ -51,29 +64,30 @@ fn fitted_whole(f: Face, s: str, room: f64) -> str {
     s.clone()
 }
 
-pub fn process_card(p: model.Proc, name: str) -> Vec<str> {
+pub fn process_card(p: model.Proc, name: str) -> Card {
     let out: Vec<str> = [heading(name), "Pid ${p.pid}"]
     if p.readable { out.push("CPU ${percent(p.cpu)}  ${memory(p.memory)}") } else { for l in wrap(.Small, SAY_SYSTEM_MORE, CARD_ROOM) { out.push(l.clone()) } }
-    match p.link { .Root => (), .Child => out.push("Started by this app"), .Responsible => out.push("Working for this app, according to macOS") }
+    match p.link { .Root => (), .Child => out.push("Started by this app"), .Responsible => for l in wrap(.Small, "Working for this app, according to macOS", CARD_ROOM) { out.push(l.clone()) } }
     if !p.path.is_empty() { for l in path_lines(.Small, p.path, CARD_ROOM) { out.push(l.clone()) } }
-    out
+    plain(move out)
 }
 
-pub fn file_card(f: model.File, owner: str) -> Vec<str> {
+pub fn file_card(f: model.File, owner: str) -> Card {
     let out: Vec<str> = [heading(f.name)]
     for l in path_lines(.Small, f.path, CARD_ROOM) { out.push(l.clone()) }
     out.push(fitted_whole(.Small, "Open in $owner", CARD_ROOM))
-    out
+    plain(move out)
 }
 
-pub fn server_card(v: model.Server, owner: str) -> Vec<str> {
+pub fn server_card(v: model.Server, owner: str) -> Card {
     let title = match v.label { .ThisMac(peer) => if peer.is_empty() { "This Mac" } else { "This Mac, $peer" }, _ => server_name(v.label, v.address, false) }
-    let out: Vec<str> = [heading(title), fitted_whole(.Small, "${v.address}, port ${v.port}, ${v.proto}", CARD_ROOM)]
+    let out: Vec<str> = [heading(title), fitted_whole(.Small, v.address, CARD_ROOM), "Port ${v.port}, ${v.proto}"]
     out.push(fitted_whole(.Small, "${v.count} ${if v.count == 1 { "connection" } else { "connections" }} from $owner", CARD_ROOM))
     if v.sent >= 0.0 && v.got >= 0.0 { out.push("In ${rate(v.got)}, out ${rate(v.sent)}") }
-    if v.label is .Network(who) { for l in wrap(.Small, "This address is in a range ${publisher(who)} publishes. Venogram cannot see which service it is.", CARD_ROOM) { out.push(l.clone()) } }
+    let fine = out.len()
+    if v.label is .Network(who) { for l in wrap(.Small, "${publisher(who)} publishes this address range. Which service it is cannot be seen.", CARD_ROOM) { out.push(l.clone()) }; out.push("") }
     for l in wrap(.Small, SAY_WHERE, CARD_ROOM) { out.push(l.clone()) }
-    out
+    Card { lines: move out, fine }
 }
 
 /// The company behind a range label.
@@ -83,31 +97,33 @@ fn publisher(label: str) -> str {
     label.clone()
 }
 
-/// Where item `s` is in the glass, with the drift and the bend.
+/// The tip that item `s` sits on, with the drift.
 fn Anatomy.spot_at(a: Anatomy, s: Spot) -> (f64, f64) {
-    let (ox, oy) = (a.trail.x - a.gx, a.trail.y - a.gy)
-    match s {
-        .Proc(i) => { let (x, y) = place_of(i); bend(ox + x, oy + y) },
-        .File(i) => bend(ox * FILE_DEPTH + file_x(FILE_ROWS[i]), oy * FILE_DEPTH + FILE_ROWS[i]),
-        .Server(i) => bend(ox * SERVER_DEPTH + server_x(SERVER_ROWS[i]), oy * SERVER_DEPTH + SERVER_ROWS[i]),
-    }
+    let p = a.pose()
+    match s { .Proc(0) => { let (x, y, _) = a.heart_at(p); (x, y) }, .Proc(i) => a.proc_at(p, i), .File(i) => file_at(p, i), .Server(i) => server_at(p, i) }
 }
 
-/// The item whose node or label is under (`x`, `y`). The nearest node wins.
+/// The items in order: the heart and the processes, the files, the servers.
+fn spot_number(i: u64) -> Spot { if i <= SIDES { .Proc(i) } else if i <= 2 * SIDES { .File(i - SIDES - 1) } else { .Server(i - 2 * SIDES - 1) } }
+const SPOTS: u64 = 1 + 3 * SIDES
+
+/// The item whose mark or label is under (`x`, `y`). The nearest one wins.
 fn Anatomy.spot_under(a: Anatomy, x: f64, y: f64) -> Option<Spot> {
     let best: Option<Spot> = .None
     let near: f64 = 0.0
-    for i in 0..a.nodes.len() + a.leaves.len() + a.veins.len() {
-        let j = if i < 7 { i } else if i < 13 { i - 7 } else { i - 13 }
-        let s: Spot = if i < 7 { .Proc(j) } else if i < 13 { .File(j) } else { .Server(j) }
+    let half = a.heart_at(a.pose()).2
+    for i in 0..SPOTS {
+        let s = spot_number(i)
         let here = match s { .Proc(k) => a.nodes[k].life.is_here(), .File(k) => a.leaves[k].life.is_here(), .Server(k) => a.veins[k].life.is_here() }
         if !here { continue }
         let (sx, sy) = a.spot_at(s)
         let (dx, dy) = (x - sx, y - sy)
+        let beside = std.f64.abs(dy + 2.0) < 18.0
         let inside = match s {
-            .Proc(k) => if k == 0 { std.f64.abs(dx) < 60.0 && dy < 32.0 && dy > -68.0 } else { dy < 11.0 && dy > -28.0 && std.f64.abs(dx) < std.num.max(11.0, width(.Body, a.labels[L_PROC + k - 1].text) * 0.5) },
-            .File(k) => std.f64.abs(dy + 3.0) < 16.0 && dx < 10.0 && dx > -FILE_GAP - std.num.max(width(.Strong, a.labels[L_FILE + k].text), width(.Small, a.labels[L_FOLDER + k].text)),
-            .Server(k) => std.f64.abs(dy + 3.0) < 16.0 && dx > -10.0 && dx < SERVER_GAP + std.num.max(width(.Strong, a.labels[L_SERVER + k].text), width(.Small, a.labels[L_DETAIL + k].text)),
+            .Proc(0) => std.f64.abs(dx) < std.num.max(half, width(.Title, a.labels[L_TITLE].text) * 0.5) && dy < half && dy > STATS_LOW - half && (dy < -half || std.f64.abs(dx) < half),
+            .Proc(k) => { let r = a.nodes[k].r + 4.0; dy > -r && dy < r + 18.0 && std.f64.abs(dx - PROC_ASIDE[k - 1]) < std.num.max(r, width(.Strong, a.labels[L_PROC + k - 1].text) * 0.5) },
+            .File(k) => beside && dx < 8.0 && dx > -LABEL_GAP - std.num.max(width(.Strong, a.labels[L_FILE + k].text), width(.Small, a.labels[L_FOLDER + k].text)),
+            .Server(k) => beside && dx > -8.0 && dx < LABEL_GAP + std.num.max(width(.Strong, a.labels[L_SERVER + k].text), width(.Small, a.labels[L_DETAIL + k].text)),
         }
         let d = dx * dx + dy * dy
         if inside && (best.is_none() || d < near) { best = .Some(s); near = d }
@@ -119,25 +135,22 @@ fn Anatomy.spot_under(a: Anatomy, x: f64, y: f64) -> Option<Spot> {
 pub fn Anatomy.point(mut a: Anatomy, x: f64, y: f64) {
     if a.frozen.is_none() { return }
     let b = button_under(x, y)
-    if b != a.button {
-        a.button = b
-        a.set(L_HINT, match b { .Some(.Save) => "Save clip", .Some(.Close) => "Close", .None => "" })
-    }
+    a.button = b
     let s = if b.is_some() { Option<Spot>.None } else { a.spot_under(x, y) }
     if s != a.pointed { a.pointed = s; a.resting = 0.0 }
 }
 
 fn Anatomy.write_card(mut a: Anatomy) {
-    let lines = match a.spot { .Some(k) => a.card_text(k), .None => [] }
-    a.card = std.num.min(lines.len(), CARD_LINES)
-    for i in 0..a.card { a.set(L_CARD + i, lines[i].clone()) }
+    let c = match a.spot { .Some(k) => a.card_text(k), .None => plain([]) }
+    a.card = std.num.min(c.lines.len(), CARD_LINES)
+    a.fine = c.fine
+    for i in 0..a.card { a.set(L_CARD + i, c.lines[i].clone()) }
 }
 
 /// The button at a place in the glass.
 pub fn button_under(x: f64, y: f64) -> Option<Button> {
     for b in [Button.Save, Button.Close] {
-        let (dx, dy) = (x - b.x(), y - BUTTON_Y)
-        if dx * dx + dy * dy <= BUTTON_RADIUS * BUTTON_RADIUS { return .Some(b) }
+        if std.f64.abs(x - b.x()) <= BUTTON_HALF.0 && std.f64.abs(y - BUTTON_PLACE.1) <= BUTTON_HALF.1 { return .Some(b) }
     }
     .None
 }
@@ -166,35 +179,31 @@ pub fn Anatomy.page(mut a: Anatomy, x: f64, forward: bool) {
 fn Anatomy.draw_frozen(a: Anatomy, mut f: Frame, keep: f64) {
     let .Some(at) = a.frozen else { return }
     let k = clamp01((a.now - at) / 0.15) * keep
-    plate(mut f.plates, .Ring, 0.0, 0.0, RADIUS - RING_INSET, RADIUS - RING_INSET, RADIUS - RING_INSET, 1.5, WHITE, 0.85 * k)
+    plate(mut f.plates, .Ring, 0.0, 0.0, FILM_RADIUS, FILM_RADIUS, FILM_RADIUS, RING_WIDTH, WHITE, 0.95 * k)
     for b in [Button.Save, Button.Close] {
-        let on = a.button == Option.Some(b)
-        plate(mut f.plates, .Disc, b.x(), BUTTON_Y, BUTTON_RADIUS, BUTTON_RADIUS, BUTTON_RADIUS, 1.0, if on { BONE } else { MUTED }, k * if on { 1.0 } else { 0.8 })
-        plate(mut f.plates, if b == Button.Save { .Arrow } else { .Cross }, b.x(), BUTTON_Y, 5.0, 5.0, 0.0, 1.6, if on { WHITE } else { COOL }, k)
-        if on { word(mut f.notes, L_HINT, 0.0, 0.0, b.x(), BUTTON_Y + BUTTON_RADIUS + 5.0, 0.5, COOL, k) }
+        let (x, y) = (b.x(), BUTTON_PLACE.1)
+        plate(mut f.plates, .Paper, x, y, BUTTON_HALF.0, BUTTON_HALF.1, BUTTON_HALF.1, 0.0, if a.button == Option.Some(b) { WHITE } else { PAPER }, k * if a.button == Option.Some(b) { 1.0 } else { 0.90 })
+        plate(mut f.plates, if b == Button.Save { .Arrow } else { .Cross }, x + BUTTON_SIGN + b.nudge(), y, SIGN_SIZE, SIGN_SIZE, 0.0, 1.8, INK, k)
+        note(mut f.notes, if b == Button.Save { L_SAVE } else { L_CLOSE }, x + BUTTON_WORD + b.nudge(), y - Face.Body.height() * 0.5, 0.0, INK, k)
     }
     let .Some(s) = a.spot else { return }
     if a.focus <= 0.0 || a.card == 0 { return }
-    let h = CARD_PADDING * 2.0 + CARD_HEAD + CARD_LINE * (a.card - 1).to_f64()
-    let (x, y) = a.card_place(s, h)
+    let h = CARD_PADDING * 2.0 + a.card_down(a.card)
+    let x = POCKET.0 * a.pocket(s)
     let show = a.focus * keep
-    plate(mut f.plates, .Card, x, y, CARD_WIDTH * 0.5, h * 0.5, CARD_RADIUS, 1.0, BONE, show)
-    let (left, top) = (x - CARD_WIDTH * 0.5 + CARD_PADDING, y + h * 0.5 - CARD_PADDING)
-    for i in 0..a.card { note(mut f.notes, L_CARD + i, left, top - CARD_HEAD - CARD_LINE * i.to_f64() + 2.0, 0.0, if i == 0 { COOL } else { MUTED }, show) }
+    plate(mut f.plates, .Paper, x, POCKET.1, CARD_WIDTH * 0.5, h * 0.5, CARD_RADIUS, 0.0, PAPER, show)
+    let (left, top) = (x - CARD_WIDTH * 0.5 + CARD_PADDING, POCKET.1 + h * 0.5 - CARD_PADDING)
+    for i in 0..a.card { if !a.labels[L_CARD + i].text.is_empty() { note(mut f.notes, L_CARD + i, left, top - a.card_down(i + 1) + 2.0, 0.0, if i == 0 || i < a.fine { INK } else { SLATE }, show) } }
+}
+/// `Close` is a shorter word than `Save clip`, so its sign and word start further in.
+fn Button.nudge(b: Button) -> f64 { match b { .Save => -4.0, .Close => 7.0 } }
+
+/// Height of the first `n` lines of the card.
+fn Anatomy.card_down(a: Anatomy, n: u64) -> f64 {
+    let y = CARD_HEAD
+    for i in 1..n { y += if a.labels[L_CARD + i].text.is_empty() { CARD_BREAK } else if i < a.fine { CARD_LINE } else if i == a.fine { CARD_GAP + CARD_FINE } else { CARD_FINE } }
+    y
 }
 
-/// The centre of the card: beside its item, towards the middle, and all of it inside the glass.
-fn Anatomy.card_place(a: Anatomy, s: Spot, h: f64) -> (f64, f64) {
-    let (x, y) = a.spot_at(s)
-    let reach = RADIUS - RING_INSET - 9.0
-    let (cx, cy) = match s {
-        .File(_) => (x + CARD_GAP + CARD_WIDTH * 0.5, y),
-        .Server(_) => (x - CARD_GAP - CARD_WIDTH * 0.5, y),
-        .Proc(_) => (x, if y > 0.0 { y - 34.0 - h * 0.5 } else { y + 18.0 + h * 0.5 }),
-    }
-    let high = std.f64.sqrt(reach * reach - CARD_WIDTH * CARD_WIDTH * 0.25) - h * 0.5
-    cy = std.num.clamp(cy, -high, high)
-    let edge = std.f64.abs(cy) + h * 0.5
-    let wide = std.num.max(0.0, std.f64.sqrt(std.num.max(0.0, reach * reach - edge * edge)) - CARD_WIDTH * 0.5)
-    (std.num.clamp(cx, -wide, wide), cy)
-}
+/// The side of the card for `s`: -1 for left, 1 for right.
+fn Anatomy.pocket(a: Anatomy, s: Spot) -> f64 { match s { .File(_) => 1.0, .Server(_) => -1.0, .Proc(_) => if a.spot_at(s).0 < -1.0 { 1.0 } else { -1.0 } } }

@@ -91,12 +91,12 @@ fn Job.export(j: Job, r: Renderer, path: str) -> u64 needs { Audio, Base, Ct, De
         let pool = Rt.pool_push()
         p.advance(1.0 / rate)
         p.anatomy.frame(mut s.frame)
-        anatomy.note(mut s.frame.notes, anatomy.L_BRAND, BRAND_X, BRAND_Y, 1.0, anatomy.MUTED, 1.0)
+        anatomy.note(mut s.frame.notes, anatomy.L_BRAND, BRAND_X, BRAND_Y, 1.0, anatomy.ASH, 1.0)
         // Outside the glass, where other words end.
         s.frame.notes[s.frame.notes.len() - 1].v[OUTSIDE] = 1.0
         s.t = p.anatomy.beatclock
         s.icon = icon_for(j.icons, p.anatomy.drawn())
-        c.draw(r, s, p.anatomy.labels, if j.wave == 0.0 { 1.0 } else { anatomy.opening(p.age + HEAD_START) }, BACKDROP)
+        c.draw(r, s, p.anatomy.labels, if j.wave == 0.0 { 1.0 } else { anatomy.opening(p.age + HEAD_START) }, BACKDROP, true)
         while !Film.ready(i) { std.sys.Clock.sleep(std.time.millis(BREATH)) }
         if c.append(a, k) { written += 1 }
         Rt.pool_pop(pool)

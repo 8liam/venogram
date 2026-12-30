@@ -4,25 +4,27 @@ namespace anatomy
 /// One instance for the graphics card. What the 16 numbers mean depends on the pipeline, see app/shader.blood.
 @derive(Copy) @repr(C) pub struct Inst { pub v: [f32; 16] }
 
-/// Everything to draw in one frame, in drawing order. `plates` are cards, buttons and the freeze ring. `notes` is the
-/// text that lies on top of them.
-pub struct Frame { pub links: Vec<Inst>, pub dots: Vec<Inst>, pub icon: Vec<Inst>, pub words: Vec<Inst>, pub plates: Vec<Inst>, pub notes: Vec<Inst> }
+/// Everything to draw in one frame, in drawing order. `bones` are vessels that belong to the app and `veins` are those
+/// that lead out of the Mac. `marks` are what they end in. `plates` are cards, buttons and the freeze ring, and `notes` is
+/// the text that lies on top of them.
+pub struct Frame { pub bones: Vec<Inst>, pub veins: Vec<Inst>, pub marks: Vec<Inst>, pub icon: Vec<Inst>, pub words: Vec<Inst>, pub plates: Vec<Inst>, pub notes: Vec<Inst> }
 
 pub fn Frame.new() -> Frame {
-    Frame { links: Vec.with_capacity<Inst>(128), dots: Vec.with_capacity<Inst>(64), icon: Vec.with_capacity<Inst>(2), words: Vec.with_capacity<Inst>(64), plates: Vec.with_capacity<Inst>(16), notes: Vec.with_capacity<Inst>(32) }
+    Frame { bones: Vec.with_capacity<Inst>(128), veins: Vec.with_capacity<Inst>(64), marks: Vec.with_capacity<Inst>(32), icon: Vec.with_capacity<Inst>(2), words: Vec.with_capacity<Inst>(64), plates: Vec.with_capacity<Inst>(16), notes: Vec.with_capacity<Inst>(32) }
 }
 
 pub fn Frame.clear(mut f: Frame) {
-    f.links.clear()
-    f.dots.clear()
+    f.bones.clear()
+    f.veins.clear()
+    f.marks.clear()
     f.icon.clear()
     f.words.clear()
     f.plates.clear()
     f.notes.clear()
 }
 
-/// The four text styles of DESIGN.md.
-@derive(Copy, Eq) pub enum Face { Title, Strong, Body, Small }
+/// The text styles of DESIGN.md.
+@derive(Copy, Eq) pub enum Face { Title, Head, Strong, Body, Small }
 /// A string with its style. `rev` changes with the text, so the app knows when to draw it again.
 pub struct Text { pub face: Face, pub text: str, pub rev: u64 }
 /// Where a drawn string lies in the atlas, and its size in points.
@@ -44,30 +46,49 @@ pub fn Inst.fit(mut i: Inst, g: Glyphs) {
 }
 
 @derive(Copy) pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
-/// Dims a colour. The shaders take brightness from the colour, so a link needs no alpha.
-fn Rgb.at(c: Rgb, k: f64) -> Rgb { Rgb { r: c.r * k, g: c.g * k, b: c.b * k } }
-
-pub const BONE: Rgb = Rgb { r: 0.502, g: 0.878, b: 1.0 }
-pub const PAPER: Rgb = Rgb { r: 0.659, g: 0.859, b: 0.929 }
-pub const VEIN: Rgb = Rgb { r: 1.0, g: 0.239, b: 0.169 }
-pub const SERVER: Rgb = Rgb { r: 1.0, g: 0.502, b: 0.380 }
-pub const COOL: Rgb = Rgb { r: 0.902, g: 0.980, b: 1.0 }
-pub const MUTED: Rgb = Rgb { r: 0.502, g: 0.741, b: 0.831 }
-pub const WARM: Rgb = Rgb { r: 1.0, g: 0.902, b: 0.859 }
-pub const SOFT: Rgb = Rgb { r: 0.980, g: 0.659, b: 0.580 }
-pub const HALO: Rgb = Rgb { r: 0.102, g: 0.322, b: 0.400 }
+/// On the film: marks, then text.
+pub const BONE: Rgb = Rgb { r: 0.95, g: 0.92, b: 0.86 }
+pub const BLOOD: Rgb = Rgb { r: 1.0, g: 0.33, b: 0.20 }
+pub const SNOW: Rgb = Rgb { r: 0.98, g: 0.96, b: 0.92 }
+pub const ASH: Rgb = Rgb { r: 0.70, g: 0.69, b: 0.68 }
+pub const ROSE: Rgb = Rgb { r: 1.0, g: 0.66, b: 0.56 }
+/// On cards and buttons.
+pub const PAPER: Rgb = Rgb { r: 0.945, g: 0.930, b: 0.900 }
 pub const WHITE: Rgb = Rgb { r: 1.0, g: 1.0, b: 1.0 }
+pub const INK: Rgb = Rgb { r: 0.10, g: 0.10, b: 0.12 }
+pub const SLATE: Rgb = Rgb { r: 0.35, g: 0.34, b: 0.35 }
 
-/// A cubic from (x0, y0) to (x1, y1). `front` is how much of it is there, `sent` and `got` the brightness of its pulses.
+/// A cubic from (x0, y0) to (x1, y1).
 @derive(Copy) pub struct Curve { pub x0: f64, pub y0: f64, pub bx: f64, pub by: f64, pub cx: f64, pub cy: f64, pub x1: f64, pub y1: f64 }
-pub fn link(mut out: Vec<Inst>, k: Curve, c: Rgb, width: f64, front: f64, sent: f64, got: f64, seed: f64) {
-    if front <= 0.0 || c.b <= 0.004 { return }
-    out.push(Inst { v: [k.x0.to_f32(), k.y0.to_f32(), k.bx.to_f32(), k.by.to_f32(), k.cx.to_f32(), k.cy.to_f32(), k.x1.to_f32(), k.y1.to_f32(), c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), width.to_f32(), front.to_f32(), sent.to_f32(), got.to_f32(), seed.to_f32()] })
+/// The place at `s`, 0 to 1, with the slow sideways wander that the shader gives a vessel of this `seed` at `t`.
+fn Curve.at(k: Curve, s: f64, seed: f64, t: f64) -> (f64, f64) {
+    let w = 1.0 - s
+    let (a, b, c, d) = (w * w * w, 3.0 * w * w * s, 3.0 * w * s * s, s * s * s)
+    let (tx, ty) = (w * w * (k.bx - k.x0) + 2.0 * w * s * (k.cx - k.bx) + s * s * (k.x1 - k.cx), w * w * (k.by - k.y0) + 2.0 * w * s * (k.cy - k.by) + s * s * (k.y1 - k.cy))
+    let long = std.num.max(0.0001, std.f64.sqrt(tx * tx + ty * ty))
+    let (dx, dy) = (k.x1 - k.x0, k.y1 - k.y0)
+    let far = std.f64.sin(s * std.f64.PI) * std.num.min(1.0, std.f64.sqrt(dx * dx + dy * dy) / 110.0)
+    let m = far * (std.f64.sin(s * 7.0 + t * 0.8 + seed * 6.0) * 2.4 + std.f64.sin(s * 17.0 - t * 0.5 + seed * 11.0) * 0.8)
+    (a * k.x0 + b * k.bx + c * k.cx + d * k.x1 - ty / long * m, a * k.y0 + b * k.by + c * k.cy + d * k.y1 + tx / long * m)
 }
 
-pub fn dot(mut out: Vec<Inst>, x: f64, y: f64, r: f64, c: Rgb, a: f64, glow: f64, ring: f64) {
+/// A vessel along `k`. `radii` are those at its start and end, `front` is how much of it is there, `lit` its brightness,
+/// where more than 1 is new, and `sent` and `got` are the strength of its pulses. The tip glows while it moves.
+pub fn vessel(mut out: Vec<Inst>, k: Curve, radii: (f64, f64), front: f64, lit: f64, sent: f64, got: f64, seed: f64) {
+    if front <= 0.0 || lit <= 0.004 { return }
+    out.push(Inst { v: [k.x0.to_f32(), k.y0.to_f32(), k.bx.to_f32(), k.by.to_f32(), k.cx.to_f32(), k.cy.to_f32(), k.x1.to_f32(), k.y1.to_f32(), radii.0.to_f32(), radii.1.to_f32(), (if front >= 1.0 { FULL_FRONT } else { front }).to_f32(), lit.to_f32(), sent.to_f32(), got.to_f32(), seed.to_f32(), if front < 1.0 && front != BARE { 1.0 } else { 0.0 }] })
+}
+/// A finished vessel has its front beyond its end, so that it does not come to a point there.
+const FULL_FRONT: f64 = 1.2
+/// A branch that carries only twigs ends here and is finished too.
+const BARE: f64 = 0.80
+
+/// What a vessel ends in. `Echo` is only the ring that a beat sends out.
+@derive(Copy, Eq) pub enum Mark { Cell, Page, Port, Echo }
+pub fn mark(mut out: Vec<Inst>, m: Mark, x: f64, y: f64, r: f64, c: Rgb, a: f64, glow: f64, ring: f64) {
     if r <= 0.0 || a <= 0.0 { return }
-    out.push(Inst { v: [x.to_f32(), y.to_f32(), r.to_f32(), 0.0, 0.0, 0.0, 0.0, 0.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), glow.to_f32(), ring.to_f32(), 0.0, 0.0] })
+    let kind: f32 = match m { .Cell => 0.0, .Page => 1.0, .Port => 2.0, .Echo => 3.0 }
+    out.push(Inst { v: [x.to_f32(), y.to_f32(), r.to_f32(), kind, 0.0, 0.0, 0.0, 0.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), glow.to_f32(), ring.to_f32(), 0.0, 0.0] })
 }
 
 /// `align` is the part of the text's width that lies left of the anchor: 0, 0.5 or 1. (`dx`, `dy`) leads from the anchor
@@ -85,9 +106,9 @@ pub fn note(mut out: Vec<Inst>, slot: u64, dx: f64, dy: f64, align: f64, c: Rgb,
 }
 
 /// Shapes that the plate shader knows.
-@derive(Copy, Eq) pub enum Shape { Card, Ring, Disc, Cross, Arrow, Tile }
+@derive(Copy, Eq) pub enum Shape { Paper, Ring, Cross, Arrow }
 pub fn plate(mut out: Vec<Inst>, shape: Shape, x: f64, y: f64, half_w: f64, half_h: f64, radius: f64, line: f64, c: Rgb, a: f64) {
     if a <= 0.0 { return }
-    let kind: f32 = match shape { .Card => 0.0, .Ring => 1.0, .Disc => 2.0, .Cross => 3.0, .Arrow => 4.0, .Tile => 5.0 }
+    let kind: f32 = match shape { .Paper => 0.0, .Ring => 1.0, .Cross => 2.0, .Arrow => 3.0 }
     out.push(Inst { v: [x.to_f32(), y.to_f32(), half_w.to_f32(), half_h.to_f32(), radius.to_f32(), line.to_f32(), kind, 0.0, c.r.to_f32(), c.g.to_f32(), c.b.to_f32(), a.to_f32(), 0.0, 0.0, 0.0, 0.0] })
 }

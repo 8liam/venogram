@@ -2,7 +2,6 @@
 namespace venogram
 
 pub shareable extern service Pic {
-    @objc("setUsage:") fn set_usage(d: Obj, u: u64)
     @objc("waitUntilCompleted") fn wait_done(cb: Obj)
     @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:") fn read_back(t: Obj, to: std.ffi.Ptr<u8>, row: u64, move r: Region, level: u64)
     fn image_of(c: Ctx) -> Option<Obj> = "CGBitmapContextCreateImage"
@@ -11,27 +10,25 @@ pub shareable extern service Pic {
     fn finalize(d: Obj) -> bool = "CGImageDestinationFinalize"
 }
 
-/// `MTLTextureUsageRenderTarget` and `MTLTextureUsageShaderRead`.
-const DRAW_AND_READ: u64 = 4 | 1
 /// Behind the glass in a clip.
-pub const BACKDROP: Clear = Clear { r: 0.016, g: 0.027, b: 0.039, a: 1.0 }
-pub const NOTHING: Clear = Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+pub const BACKDROP: Clear = Clear { r: 0.105, g: 0.100, b: 0.096, a: 1.0 }
 
 /// A square texture to draw into, with labels drawn for its size.
-pub struct Canvas { pub target: Obj, pub px: u64, radius: f64, pub atlas: Atlas, pub sheet: Sheet }
+pub struct Canvas { pub target: Obj, pub px: u64, radius: f64, dye: Dye, pub atlas: Atlas, pub sheet: Sheet }
 /// `radius` is that of the glass in it, in points.
-pub fn Canvas.new(r: Renderer, px: u64, radius: f64) -> Canvas needs { Ct, Pic } {
+pub fn Canvas.new(r: Renderer, px: u64, radius: f64) -> Canvas needs { Ct, Mtl } {
     let d = Ct.tex_desc(Ct.c_texdesc(), BGRA8, px, px, false)
-    Pic.set_usage(d, DRAW_AND_READ)
-    Canvas { target: Ct.new_texture(r.dev, d), px, radius, atlas: Atlas.new(r.dev, px.to_f64() / breadth(radius)), sheet: Sheet.new() }
+    Mtl.set_usage(d, DRAW_AND_READ)
+    Canvas { target: Ct.new_texture(r.dev, d), px, radius, dye: Dye.new(r.dev, px), atlas: Atlas.new(r.dev, px.to_f64() / breadth(radius)), sheet: Sheet.new() }
 }
-pub fn Canvas.free(c: Canvas) needs { Rt } { Rt.release(c.target); Rt.release(c.atlas.tex) }
+pub fn Canvas.free(c: Canvas) needs { Rt } { Rt.release(c.target); c.dye.free(); Rt.release(c.atlas.tex) }
 
-/// Draws a scene and waits until it is there. `open` is the size of the glass within the picture.
-pub fn Canvas.draw(mut c: Canvas, r: Renderer, s: Scene, labels: Vec<anatomy.Text>, open: f64, clear: Clear) needs { Base, Ct, Mtl, Pic, Rt } {
+/// Draws a scene and waits until it is there. `open` is the size of the glass within the picture. With `alone` the film is
+/// dark by itself, and without it the picture is what the app lays over a live view.
+pub fn Canvas.draw(mut c: Canvas, r: Renderer, s: Scene, labels: Vec<anatomy.Text>, open: f64, clear: Clear, alone: bool) needs { Base, Ct, Mtl, Pic, Rt } {
     c.atlas.fit(s.frame, labels, mut c.sheet)
     let cb = Mtl.command_buffer(r.queue)
-    r.paint(cb, c.target, clear, Light { t: s.t, scale: c.px.to_f64() / breadth(c.radius), open, film: FILM_ALONE, radius: c.radius, wave: s.wave }, s.frame, c.sheet, s.icon, c.atlas.tex)
+    r.paint(cb, c.target, clear, Light { t: s.t, scale: c.px.to_f64() / breadth(c.radius), open, alone, radius: c.radius, wave: s.wave }, s.frame, c.sheet, s.icon, c.atlas.tex, c.dye)
     Mtl.commit(cb)
     Pic.wait_done(cb)
 }

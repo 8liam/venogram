@@ -31,7 +31,7 @@ pub fn Session.patience(s: Session, now: f64) -> Option<f64> {
 }
 
 /// Does what an entry of the menu says.
-pub fn Session.pick(mut s: Session, p: Pick, mut g: Glass, r: Renderer, w: Wires) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Os, Panel, Post, Prefs, Rt, Win } {
+pub fn Session.pick(mut s: Session, p: Pick, mut g: Glass, r: Renderer, w: Wires) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mtl, Os, Panel, Post, Prefs, Rt, Win } {
     match p {
         .Hold(k) => { s.settings.key = k; g.key = k; s.keep(g) },
         .Sound => { s.settings.sound = !s.settings.sound; g.sounds.on = s.settings.sound; s.keep(g) },
@@ -44,7 +44,7 @@ fn Session.keep(mut s: Session, g: Glass) needs { Bar, Base, Prefs } { s.setting
 fn Session.is_checking(s: Session) -> bool { !s.folder.is_empty() }
 
 /// Asks for a place and hands the last look to the worker.
-fn Session.save(mut s: Session, mut g: Glass, r: Renderer, w: Wires) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Os, Panel, Post, Prefs, Rt, Win } {
+fn Session.save(mut s: Session, mut g: Glass, r: Renderer, w: Wires) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mtl, Os, Panel, Post, Prefs, Rt, Win } {
     if s.writing.is_some() || !g.has_look() { return }
     let to = ask_where(s.folder)
     // Displays may have changed while the panel was open and took all events.
@@ -60,7 +60,7 @@ pub fn Session.write(mut s: Session, mut g: Glass, path: str, w: Wires) needs { 
 pub fn Session.is_writing(s: Session) -> bool { s.writing.is_some() }
 
 /// A clip is written, or it failed when there are no frames.
-pub fn Session.written(mut s: Session, mut g: Glass, frames: i64, r: Renderer) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Os, Panel, Post, Rt, Win } {
+pub fn Session.written(mut s: Session, mut g: Glass, frames: i64, r: Renderer) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mtl, Os, Panel, Post, Rt, Win } {
     g.stats.note("clip_frames=$frames")
     s.menu.offer_save(g.has_look())
     let path = std.mem.replace(mut s.writing, .None) ?? ""
@@ -68,7 +68,7 @@ pub fn Session.written(mut s: Session, mut g: Glass, frames: i64, r: Renderer) n
 }
 
 /// Runs after every wake: what is due by the clock, and what a frozen glass has left to do.
-pub fn Session.tend(mut s: Session, mut g: Glass, now: f64, r: Renderer, w: Wires) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Os, Panel, Point, Post, Prefs, Rt, Win } {
+pub fn Session.tend(mut s: Session, mut g: Glass, now: f64, r: Renderer, w: Wires) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mtl, Os, Panel, Point, Post, Prefs, Rt, Win } {
     if s.welcome is .Some(at) {
         // A hold before that shows that the person knows how.
         if g.is_showing() { s.seen(g) } else if now >= at && g.is_shut() { s.seen(g); g.welcome(now, w) }

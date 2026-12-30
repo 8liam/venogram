@@ -79,8 +79,8 @@ pub fn drop_icon(f: Found) needs { Rt } { if f.icon is .Some(i) { Rt.release(i) 
 
 /// Its icon is the one that macOS gives to any program without its own.
 const PLAIN_PROGRAM: str = "/bin/ls"
-/// Twice the size of the heart, for displays with two pixels a point.
-const ICON_PX: u64 = 128
+/// At least twice the largest heart, for displays with two pixels a point.
+const ICON_PX: u64 = 256
 /// Premultiplied, blue first, 32 bits little endian: the byte order of the texture.
 pub const BGRA_BITMAP: u32 = 8194
 

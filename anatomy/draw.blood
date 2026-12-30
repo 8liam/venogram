@@ -1,51 +1,59 @@
 /// Instances for one frame. Coordinates are points from the centre of the glass, x to the right and y up.
+/// Everything grows out of the heart as one tree: files to the left, processes up, servers to the right.
 namespace anatomy
 
-const COLUMN: f64 = 178.0
-/// Files lie a little behind the window plane and servers a little in front, which gives depth while the glass moves.
+/// How far each kind trails behind the glass. The heart hardly moves and the tips swing, like a plant in water.
+const HEART_DEPTH: f64 = 0.35
 const FILE_DEPTH: f64 = 0.90
-const SERVER_DEPTH: f64 = 1.08
-const FILE_GAP: f64 = 10.0
-const SERVER_GAP: f64 = 11.0
-const SIDE_X: f64 = 108.0
-const SIDE_STEP: f64 = 13.0
-const FOOT_Y: f64 = -222.0
-/// Labels stay this far inside the glass.
-const MARGIN: f64 = 4.0
-/// Edges of the two lines beside a node, relative to it.
-const NAME_LOW: f64 = -5.0
-const NAME_HIGH: f64 = 10.5
-const DETAIL_LOW: f64 = -18.0
-const DETAIL_HIGH: f64 = -5.0
-const DIMMED: f64 = 0.35
+const PROC_DEPTH: f64 = 1.0
+const SERVER_DEPTH: f64 = 1.10
+/// From the tip of a branch to the middle of its mark, and to its label.
+const MARK_GAP: f64 = 6.0
+const LABEL_GAP: f64 = 18.0
+/// A process has its name above it.
+const NAME_ABOVE: f64 = 5.0
+/// Lower edges of the lines beside a tip and below the heart.
+const NAME_LOW: f64 = -3.0
+const DETAIL_LOW: f64 = -17.0
+const TITLE_LOW: f64 = -33.5
+const STATS_LOW: f64 = -50.5
+const MORE_LOW: f64 = -68.0
+const MORE_STEP: f64 = 16.0
+const SIDE_X: f64 = 104.0
+const SIDE_STEP: f64 = 17.0
+const FOOT_Y: f64 = -251.0
+/// Labels stay this far inside the film.
+const MARGIN: f64 = 5.0
+const DIMMED: f64 = 0.20
 const FADE: f64 = 0.12
 
-fn file_x(y: f64) -> f64 { -0.62 * std.f64.sqrt(COLUMN * COLUMN - y * y) }
-fn server_x(y: f64) -> f64 { 0.496 * std.f64.sqrt(COLUMN * COLUMN - y * y) }
-/// Half the width of the glass at the height of a label whose farthest edge is `y` from the centre.
-fn half_width(y: f64) -> f64 { std.f64.sqrt(std.num.max(0.0, (RADIUS - MARGIN) * (RADIUS - MARGIN) - y * y)) }
-/// Farthest edge from the middle of a line of text that runs from `low` to `high` relative to a node at height `y`.
-fn farthest(y: f64, low: f64, high: f64) -> f64 { std.num.max(std.f64.abs(y + low), std.f64.abs(y + high)) }
-/// Room for a file's name and folder, and for a server's name and detail, between the node and the rim.
-fn file_room(i: u64) -> (f64, f64) {
-    let (x, y) = bend(file_x(FILE_ROWS[i]), FILE_ROWS[i])
-    let left = x - FILE_GAP
-    (left + half_width(farthest(y, NAME_LOW, NAME_HIGH)), left + half_width(farthest(y, DETAIL_LOW, DETAIL_HIGH)))
-}
-fn server_room(i: u64) -> (f64, f64) {
-    let (x, y) = bend(server_x(SERVER_ROWS[i]), SERVER_ROWS[i])
-    let right = x + SERVER_GAP
-    (half_width(farthest(y, NAME_LOW, NAME_HIGH)) - right, half_width(farthest(y, DETAIL_LOW, DETAIL_HIGH)) - right)
+/// Radii of vessels where they leave the heart and where they end.
+const STEM: (f64, f64) = (9.0, 2.6)
+const BRANCH: (f64, f64) = (8.0, 1.4)
+const VEIN: (f64, f64) = (8.5, 1.8)
+const STRAND: (f64, f64) = (4.0, 1.7)
+const TWIG: (f64, f64) = (1.9, 0.5)
+const PAGE_SIZE: f64 = 7.0
+const PORT_SIZE: f64 = 7.0
+
+/// Half the width of the film at the height of a label whose farthest edge is `y` from the centre.
+fn half_width(y: f64) -> f64 { let r = FILM_RADIUS - MARGIN; std.f64.sqrt(std.num.max(0.0, r * r - y * y)) }
+/// Farthest edge from the middle of a line of `f` whose lower edge is at `low` relative to `y`.
+fn farthest(y: f64, low: f64, f: Face) -> f64 { std.num.max(std.f64.abs(y + low), std.f64.abs(y + low + f.height())) }
+/// Room for the name and the second line of place `i`, on either side.
+fn side_room(i: u64) -> (f64, f64) {
+    let (x, y) = SIDE_PLACES[i]
+    (half_width(farthest(y, NAME_LOW, .Strong)) - x - LABEL_GAP, half_width(farthest(y, DETAIL_LOW, .Small)) - x - LABEL_GAP)
 }
 
-/// How present an item is: its link, its node and its label.
+/// How present an item is: its vessel, its mark and its label.
 @derive(Copy) struct Presence { link: f64, node: f64, text: f64, age: f64 }
 fn Anatomy.presence(a: Anatomy, l: Life, grow_time: f64, node_after: f64, text_after: f64) -> Presence {
     match l {
         .Free => Presence { link: 0.0, node: 0.0, text: 0.0, age: -1.0 },
         .Here(born) => {
             if a.reduced { let k = fade(a.now, born, FADE); return Presence { link: if k > 0.0 { 1.0 } else { 0.0 }, node: k, text: k, age: -1.0 } }
-            Presence { link: grow(a.now, born, grow_time), node: fade(a.now, born + node_after, 0.14), text: fade(a.now, born + text_after, 0.16), age: a.now - born - node_after }
+            Presence { link: grow(a.now, born, grow_time), node: pop(a.now, born + node_after), text: fade(a.now, born + text_after, 0.16), age: a.now - born - node_after }
         },
         .Leaving(at) => {
             let out = fade(a.now, at, FADE)
@@ -55,22 +63,29 @@ fn Anatomy.presence(a: Anatomy, l: Life, grow_time: f64, node_after: f64, text_a
     }
 }
 
+/// The parts of a frame that every item needs: how far the tree trails, and how much of it is left while it leaves: in
+/// all, of the length of its vessels, and of their brightness. With reduced motion vessels fade instead of running back.
+@derive(Copy) struct Pose { ox: f64, oy: f64, keep: f64, reach: f64, vivid: f64 }
+fn Anatomy.pose(a: Anatomy) -> Pose {
+    let keep = match a.exit { .Staying => 1.0, .Swapping(at) => 1.0 - clamp01((a.now - at) / SWAP_TIME), .Closing(at) => 1.0 - clamp01((a.now - at) / CLOSE_TIME) }
+    Pose { ox: a.trail.x - a.gx, oy: a.trail.y - a.gy, keep, reach: if a.reduced { 1.0 } else { keep }, vivid: if a.reduced { keep } else { 1.0 } }
+}
+
 /// Fills `f` with this moment.
 pub fn Anatomy.frame(a: Anatomy, mut f: Frame) {
     f.clear()
-    let keep = match a.exit { .Staying => 1.0, .Swapping(at) => 1.0 - clamp01((a.now - at) / SWAP_TIME), .Closing(at) => 1.0 - clamp01((a.now - at) / CLOSE_TIME) }
+    let p = a.pose()
     if a.subject is .App { .. } {
-        let (ox, oy) = (a.trail.x - a.gx, a.trail.y - a.gy)
-        a.draw_files(mut f, ox, oy, keep)
-        a.draw_procs(mut f, ox, oy, keep)
-        a.draw_servers(mut f, ox, oy, keep)
-        a.draw_heart(mut f, ox, oy, keep)
-        a.draw_side(mut f, ox, oy, keep)
+        a.draw_files(mut f, p)
+        a.draw_procs(mut f, p)
+        a.draw_servers(mut f, p)
+        a.draw_heart(mut f, p)
+        a.draw_sides(mut f, p)
     } else {
-        word(mut f.words, L_MIDDLE, 0.0, 0.0, 0.0, -5.0, 0.5, MUTED, fade(a.now, 0.10, 0.16) * keep)
+        word(mut f.words, L_MIDDLE, 0.0, 0.0, 0.0, -11.0, 0.5, SNOW, fade(a.now, 0.10, 0.16) * p.keep)
     }
-    if !a.labels[L_FOOT].text.is_empty() { word(mut f.words, L_FOOT, 0.0, 0.0, 0.0, FOOT_Y, 0.5, MUTED, 0.9 * fade(a.now, 0.30, 0.20) * keep) }
-    a.draw_frozen(mut f, keep)
+    if !a.labels[L_FOOT].text.is_empty() { word(mut f.words, L_FOOT, 0.0, 0.0, 0.0, FOOT_Y, 0.5, ASH, fade(a.now, 0.30, 0.20) * p.keep) }
+    a.draw_frozen(mut f, p.keep)
 }
 
 /// 1 for what belongs to the item under the pointer, less for the rest.
@@ -78,107 +93,167 @@ fn Anatomy.lit(a: Anatomy, related: bool) -> f64 { if related { 1.0 } else { 1.0
 fn Anatomy.lit_proc(a: Anatomy, i: u64) -> f64 {
     a.lit(match a.spot {
         .Some(.Proc(k)) => k == i || k == 0 || a.nodes[i].parent == k && i != 0 || a.nodes[k].parent == i,
-        .Some(.File(k)) => a.leaves[k].seat == i,
-        .Some(.Server(k)) => a.veins[k].seat == i,
+        .Some(.File(k)) => a.leaves[k].seat == i || i == 0,
+        .Some(.Server(k)) => a.veins[k].seat == i || i == 0,
         .None => true,
     })
 }
 fn Anatomy.lit_file(a: Anatomy, i: u64) -> f64 { a.lit(match a.spot { .Some(.Proc(k)) => k == 0 || a.leaves[i].seat == k, .Some(.File(k)) => k == i, .Some(.Server(_)) => false, .None => true }) }
 fn Anatomy.lit_server(a: Anatomy, i: u64) -> f64 { a.lit(match a.spot { .Some(.Proc(k)) => k == 0 || a.veins[i].seat == k, .Some(.Server(k)) => k == i, .Some(.File(_)) => false, .None => true }) }
+fn Anatomy.lit_rest(a: Anatomy) -> f64 { a.lit(a.spot.is_none() || a.spot == Option<Spot>.Some(.Proc(0))) }
 
-/// Where process `i` is, before the drift.
-fn place_of(i: u64) -> (f64, f64) { if i == 0 { (0.0, HEART_Y) } else { let p = PROC_PLACES[i - 1]; (p.0, p.1) } }
+/// The middle of the heart and half its size. With little to show it is bigger and nearer to the middle.
+fn Anatomy.heart_at(a: Anatomy, p: Pose) -> (f64, f64, f64) {
+    let (from, to, k) = if a.full < 0.0 { (HEART_ALONE, HEART_FEW, a.full + 1.0) } else { (HEART_FEW, HEART_FULL, a.full) }
+    (p.ox * HEART_DEPTH, p.oy * HEART_DEPTH + mix(from.0, to.0, k), mix(from.1, to.1, k))
+}
+/// The tips of the branches.
+fn Anatomy.proc_at(a: Anatomy, p: Pose, i: u64) -> (f64, f64) {
+    let (x, y) = PROC_PLACES[i - 1]
+    (p.ox * PROC_DEPTH + x, p.oy * PROC_DEPTH + if i == 1 { mix(FIRST_FEW, y, clamp01(a.full)) } else { y })
+}
+fn file_at(p: Pose, i: u64) -> (f64, f64) { (p.ox * FILE_DEPTH - SIDE_PLACES[i].0, p.oy * FILE_DEPTH + SIDE_PLACES[i].1) }
+fn server_at(p: Pose, i: u64) -> (f64, f64) { (p.ox * SERVER_DEPTH + SIDE_PLACES[i].0, p.oy * SERVER_DEPTH + SIDE_PLACES[i].1) }
 
-fn Anatomy.draw_files(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+/// Where all vessels start: inside the icon, `aside` from its middle.
+fn Anatomy.root(a: Anatomy, p: Pose, aside: f64) -> (f64, f64) { let (x, y, half) = a.heart_at(p); (x + aside, y + half * 0.5) }
+
+/// A branch to a tip on the side `way`, -1 or 1. It climbs with the trunk first and then leans out.
+fn Anatomy.branch(a: Anatomy, p: Pose, tip: (f64, f64), way: f64) -> Curve {
+    let (x0, y0) = a.root(p, way * 7.0)
+    let rise = tip.1 - y0
+    Curve { x0, y0, bx: x0 + way * 4.0, by: y0 + std.num.clamp(rise * 0.55, 16.0, 76.0), cx: x0 + (tip.0 - x0) * 0.42, cy: tip.1 - std.num.clamp(rise * 0.35, -6.0, 44.0), x1: tip.0, y1: tip.1 }
+}
+/// A stem to process `i`, up and then out. The outer two arch over the topmost file and server.
+fn Anatomy.stem(a: Anatomy, p: Pose, i: u64) -> Curve {
+    let (x0, y0) = a.root(p, 0.0)
+    let (x1, y1) = a.proc_at(p, i)
+    let (rise, wide) = (y1 - y0, x1 - x0)
+    if i <= 3 { Curve { x0, y0, bx: x0 + wide * 0.04, by: y0 + rise * 0.36, cx: x0 + wide * 0.80, cy: y1 - rise * 0.26, x1, y1 } } else { Curve { x0, y0, bx: x0 + wide * 0.06, by: y0 + rise * 0.58, cx: x0 + wide * 0.42, cy: y1 - rise * 0.05, x1, y1 } }
+}
+
+/// Small branches that stand for what is not drawn, one for each file, process or server. `count` moves smoothly, so
+/// they grow one after another. Twig `i` sits on branch `i % 5`, always at the same place.
+fn twigs(mut out: Vec<Inst>, k: Curve, branch: u64, count: f64, front: f64, lit: f64, seed: f64, t: f64) {
+    let i = branch
+    while i.to_f64() < count {
+        let at = 0.33 + 0.36 * scatter(i, 1.0)
+        let here = clamp01(count - i.to_f64()) * clamp01((front - at) / 0.10)
+        let (x, y) = k.at(at, seed, t)
+        let (nx, ny) = k.at(at + 0.03, seed, t)
+        let step = std.num.max(0.001, std.f64.sqrt((nx - x) * (nx - x) + (ny - y) * (ny - y)))
+        let long = 16.0 + 20.0 * scatter(i, 3.0)
+        let way = if scatter(i, 2.0) > 0.5 { long } else { -long }
+        let (ax, ay) = ((nx - x) / step, (ny - y) / step)
+        let (sx, sy) = (-ay * way, ax * way)
+        let lean = 0.75 + 0.35 * scatter(i, 4.0)
+        vessel(mut out, Curve { x0: x, y0: y, bx: x + ax * long * 0.45 + sx * 0.12, by: y + ay * long * 0.45 + sy * 0.12, cx: x + ax * long * 0.7 + sx * 0.5, cy: y + ay * long * 0.7 + sy * 0.5, x1: x + ax * long * 0.8 + sx * lean, y1: y + ay * long * 0.8 + sy * lean }, TWIG, here, lit, 0.0, 0.0, scatter(i, 5.0))
+        i += SIDES
+    }
+}
+/// How far a branch reaches that has no item at its tip, only twigs.
+fn bare(count: f64, branch: u64) -> f64 { BARE * clamp01(count - branch.to_f64()) }
+
+fn Anatomy.draw_files(a: Anatomy, mut f: Frame, p: Pose) {
+    let hidden = a.twigs[1] * p.reach
     for i in 0..a.leaves.len() {
         let l = a.leaves[i]
-        let p = a.presence(l.life, 0.30, 0.22, 0.22)
-        if p.link <= 0.0 { continue }
-        let lit = a.lit_file(i)
-        let y = oy * FILE_DEPTH + FILE_ROWS[i]
-        let x = ox * FILE_DEPTH + file_x(FILE_ROWS[i])
-        let (sx, sy) = place_of(l.seat)
-        let (px, py) = (ox + sx, oy + sy)
-        let reach = std.num.clamp((px - x) * 0.55, 12.0, 52.0)
-        let flash = if p.age > 0.0 { std.f64.exp(-p.age * 1.5) } else { 0.0 }
-        let shade = if a.reduced { p.node } else { 1.0 }
-        link(mut f.links, Curve { x0: px, y0: py, bx: px - reach, by: py, cx: x + reach, cy: y, x1: x, y1: y }, PAPER.at(lit * shade), 0.55, p.link * keep, flash * 0.9, 0.0, i.to_f64() * 0.37)
-        let ring = if p.age > 0.0 && p.age < 0.7 { p.age / 0.7 } else { 0.0 }
-        dot(mut f.dots, x, y, 2.4 + flash * 1.6, if flash > 0.4 { WHITE } else { PAPER }, p.node * keep * lit, 0.12 + flash * 1.6, ring)
-        word(mut f.words, L_FILE + i, x, y, -FILE_GAP, -5.0, 1.0, COOL, p.text * keep * lit * (0.80 + 0.20 * flash))
-        word(mut f.words, L_FOLDER + i, x, y, -FILE_GAP, -18.0, 1.0, MUTED, p.text * keep * lit * 0.95)
+        let q = a.presence(l.life, 0.34, 0.26, 0.28)
+        let front = std.num.max(q.link * p.reach, bare(hidden, i))
+        if front <= 0.0 { continue }
+        let here = !l.life.is_free()
+        let lit = if here { a.lit_file(i) } else { a.lit_rest() }
+        let (x, y) = file_at(p, i)
+        let k = a.branch(p, (x, y), -1.0)
+        let seed = i.to_f64() * 0.37
+        let flash = if q.age > 0.0 { std.f64.exp(-q.age * 1.5) } else { 0.0 }
+        vessel(mut f.bones, k, BRANCH, front, lit * p.vivid * (if a.reduced && here { q.node } else { 1.0 }) * (1.0 + flash), flash * 0.6, 0.0, seed)
+        twigs(mut f.bones, k, i, hidden, front, a.lit_rest() * p.vivid, seed, a.wander)
+        if !here { continue }
+        let ring = if q.age > 0.0 && q.age < 0.7 { q.age / 0.7 } else { 0.0 }
+        mark(mut f.marks, .Page, x - MARK_GAP, y, PAGE_SIZE * q.node * (1.0 + 0.3 * flash), BONE, clamp01(q.node) * p.keep * lit, 0.10 + 1.4 * flash, ring)
+        word(mut f.words, L_FILE + i, x, y, -LABEL_GAP, NAME_LOW, 1.0, SNOW, q.text * p.keep * lit)
+        word(mut f.words, L_FOLDER + i, x, y, -LABEL_GAP, DETAIL_LOW, 1.0, ASH, q.text * p.keep * lit)
     }
 }
 
-fn Anatomy.draw_procs(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+fn Anatomy.draw_procs(a: Anatomy, mut f: Frame, p: Pose) {
     for i in 1..a.nodes.len() {
         let n = a.nodes[i]
-        let p = a.presence(n.life, 0.20, 0.14, 0.24)
-        if p.link <= 0.0 { continue }
+        let q = a.presence(n.life, 0.36, 0.26, 0.30)
+        if q.link <= 0.0 { continue }
         let lit = a.lit_proc(i)
-        let (sx, sy) = place_of(n.parent)
-        let (qx, qy) = place_of(i)
-        let (x0, y0, x, y) = (ox + sx, oy + sy, ox + qx, oy + qy)
-        let m = (y0 + y) * 0.5
-        let shade = if a.reduced { p.node } else { 1.0 }
-        link(mut f.links, Curve { x0, y0, bx: x0, by: m, cx: x, cy: m, x1: x, y1: y }, BONE.at(lit * shade), 1.05, p.link * keep, std.num.min(1.0, n.cpu) * 0.8, 0.0, i.to_f64() * 0.21)
+        let (x, y) = a.proc_at(p, i)
+        let k = a.stem(p, i)
+        let seed = i.to_f64() * 0.21
+        vessel(mut f.bones, k, STEM, q.link * p.reach, lit * p.vivid * (if a.reduced { q.node } else { 1.0 }), std.num.min(1.0, n.cpu) * 0.7, 0.0, seed)
+        twigs(mut f.bones, k, i - 1, a.twigs[0] * p.reach, q.link * p.reach, a.lit_rest() * p.vivid, seed, a.wander)
         let b = beat(n.beat) * beat_strength(n.cpu)
-        let size = match n.life { .Here(born) => if a.reduced { 1.0 } else { pop(a.now, born + 0.14) }, _ => p.node }
         let ring = if n.cpu > 0.05 && !a.reduced { std.num.max(0.001, n.beat - std.f64.floor(n.beat)) } else { 0.0 }
-        dot(mut f.dots, x, y, n.r * size * (if a.reduced { 1.0 } else { keep * (1.0 + 0.18 * b) }), BONE, clamp01(size) * keep * lit * (if a.reduced { p.node } else { 1.0 }), 0.10 + b, ring)
-        word(mut f.words, L_PROC + i - 1, x, y, 0.0, -n.r - 19.0, 0.5, COOL, p.text * keep * lit * 0.92)
+        mark(mut f.marks, .Cell, x, y, n.r * q.node * (if a.reduced { 1.0 } else { p.keep * (1.0 + 0.16 * b) }), BONE, clamp01(q.node) * p.keep * lit, 0.10 + b, ring)
+        word(mut f.words, L_PROC + i - 1, x + PROC_ASIDE[i - 1], y, 0.0, n.r + NAME_ABOVE, 0.5, SNOW, q.text * p.keep * lit)
     }
 }
 
-fn Anatomy.draw_servers(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+fn Anatomy.draw_servers(a: Anatomy, mut f: Frame, p: Pose) {
+    let hidden = a.twigs[2] * p.reach
     for i in 0..a.veins.len() {
         let v = a.veins[i]
-        let p = a.presence(v.life, 0.46, 0.34, 0.34)
-        if p.link <= 0.0 { continue }
-        let lit = a.lit_server(i)
-        let y = oy * SERVER_DEPTH + SERVER_ROWS[i]
-        let x = ox * SERVER_DEPTH + server_x(SERVER_ROWS[i])
-        let (sx, sy) = place_of(v.seat)
-        let (px, py) = (ox + sx, oy + sy)
-        // Control points stay within the span, or a short vein folds back on itself.
-        let reach = std.num.clamp((x - px) * 0.55, 12.0, 46.0)
-        let shade = if a.reduced { p.node } else { 1.0 }
-        for k in 0..v.strands {
-            let j = k.to_f64() - (v.strands - 1).to_f64() * 0.5
-            let c = Curve { x0: px, y0: py, bx: px + reach * (1.0 + j * 0.2), by: py + j * reach * 0.34, cx: x - reach * (1.0 - j * 0.12), cy: y - j * reach * 0.28, x1: x, y1: y }
-            link(mut f.links, c, VEIN.at(lit * shade), if k == 0 { 1.55 } else { 0.85 }, p.link * keep, v.sent, v.got, i.to_f64() * 0.29 + k.to_f64() * 0.41)
+        let q = a.presence(v.life, 0.46, 0.36, 0.38)
+        let front = std.num.max(q.link * p.reach, bare(hidden, i))
+        if front <= 0.0 { continue }
+        let here = !v.life.is_free()
+        let lit = if here { a.lit_server(i) } else { a.lit_rest() }
+        let (x, y) = server_at(p, i)
+        let k = a.branch(p, (x, y), 1.0)
+        let seed = i.to_f64() * 0.29
+        let flash = if q.age > 0.0 { std.f64.exp(-q.age * 2.2) } else { 0.0 }
+        // One strand for each connection. They leave the trunk together, spread, and meet again at the port.
+        let strands = std.num.max(1, v.strands)
+        for s in 0..strands {
+            let j = s.to_f64() - (strands - 1).to_f64() * 0.5
+            let c = Curve { bx: k.bx + j * 3.0, cx: k.cx - j * 8.0, cy: k.cy + j * 7.0, ..k }
+            vessel(mut f.veins, c, if s == 0 { VEIN } else { STRAND }, front, lit * p.vivid * (if a.reduced && here { q.node } else { 1.0 }) * (1.0 + flash), v.sent, v.got, seed + s.to_f64() * 0.41)
         }
-        let flash = if p.age > 0.0 { std.f64.exp(-p.age * 2.2) } else { 0.0 }
-        let busy = 0.5 * (v.sent + v.got) * (0.6 + 0.4 * std.f64.sin(a.beatclock * 5.0 + i.to_f64()))
-        let ring = if p.age > 0.0 && p.age < 0.7 { p.age / 0.7 } else { 0.0 }
-        dot(mut f.dots, x, y, 3.6 + flash * 1.4, SERVER, p.node * keep * lit, 0.35 + flash * 1.2 + busy, ring)
-        word(mut f.words, L_SERVER + i, x, y, SERVER_GAP, -4.5, 0.0, WARM, p.text * keep * lit)
-        word(mut f.words, L_DETAIL + i, x, y, SERVER_GAP, -17.5, 0.0, SOFT, p.text * keep * lit)
+        twigs(mut f.veins, k, i, hidden, front, a.lit_rest() * p.vivid, seed, a.wander)
+        if !here { continue }
+        let busy = 0.35 * (v.sent + v.got) * (0.6 + 0.4 * std.f64.sin(a.beatclock * 5.0 + i.to_f64()))
+        let ring = if q.age > 0.0 && q.age < 0.7 { q.age / 0.7 } else { 0.0 }
+        mark(mut f.marks, .Port, x + MARK_GAP, y, PORT_SIZE * q.node * (1.0 + 0.2 * flash), BLOOD, clamp01(q.node) * p.keep * lit, 0.15 + 1.2 * flash + busy, ring)
+        word(mut f.words, L_SERVER + i, x, y, LABEL_GAP, NAME_LOW, 0.0, SNOW, q.text * p.keep * lit)
+        word(mut f.words, L_DETAIL + i, x, y, LABEL_GAP, DETAIL_LOW, 0.0, ROSE, q.text * p.keep * lit)
     }
 }
 
-fn Anatomy.draw_heart(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+fn Anatomy.draw_heart(a: Anatomy, mut f: Frame, p: Pose) {
     let n = a.nodes[0]
-    let k = if a.reduced { 1.0 } else { pop(a.now, 0.04) * keep }
-    let show = if a.reduced { fade(a.now, 0.0, FADE) * keep } else { clamp01(k) }
+    let k = if a.reduced { 1.0 } else { pop(a.now, 0.04) * p.keep }
+    let show = if a.reduced { fade(a.now, 0.0, FADE) * p.keep } else { clamp01(k) }
     let lit = a.lit_proc(0)
-    let (x, y) = (ox, oy + HEART_Y)
+    let (x, y, half) = a.heart_at(p)
     let b = beat(n.beat) * beat_strength(n.cpu)
-    let size = if a.reduced { 1.0 } else { k * (1.0 + 0.05 * b) }
-    let ring = if n.cpu > 0.05 && !a.reduced { std.num.max(0.001, n.beat - std.f64.floor(n.beat)) } else { 0.0 }
-    dot(mut f.dots, x, y, 27.0 * k, HALO, 0.9 * show * lit, 0.25 + b * 0.8, ring)
-    if show > 0.01 { f.icon.push(Inst { v: [x.to_f32(), y.to_f32(), (29.0 * size).to_f32(), (show * lit).to_f32(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, b.to_f32(), 0.0, 0.0, 0.0] }) }
-    let text = (if a.reduced { fade(a.now, 0.0, FADE) } else { fade(a.now, 0.18, 0.16) }) * keep * lit
-    word(mut f.words, L_TITLE, x, y, 0.0, -50.0, 0.5, COOL, text)
-    if !a.labels[L_STATS].text.is_empty() { word(mut f.words, L_STATS, x, y, 0.0, -66.0, 0.5, MUTED, text) }
-    for i in 0..2 { if !a.labels[L_MORE + i].text.is_empty() { word(mut f.words, L_MORE + i, x, y, 0.0, -81.0 - 14.0 * i.to_f64(), 0.5, MUTED, text) } }
+    let size = half * if a.reduced { 1.0 } else { k * (1.0 + 0.06 * b) }
+    if n.cpu > 0.05 && !a.reduced { mark(mut f.marks, .Echo, x, y, half * k, BONE, 0.6 * show * lit, 0.0, std.num.max(0.001, n.beat - std.f64.floor(n.beat))) }
+    if show > 0.01 { f.icon.push(Inst { v: [x.to_f32(), y.to_f32(), size.to_f32(), (show * lit).to_f32(), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, b.to_f32(), 0.0, 0.0, 0.0] }) }
+    let text = (if a.reduced { fade(a.now, 0.0, FADE) } else { fade(a.now, 0.18, 0.16) }) * p.keep * lit
+    word(mut f.words, L_TITLE, x, y, 0.0, TITLE_LOW - half, 0.5, SNOW, text)
+    if !a.labels[L_STATS].text.is_empty() { word(mut f.words, L_STATS, x, y, 0.0, STATS_LOW - half, 0.5, ASH, text) }
+    for i in 0..2 { if !a.labels[L_MORE + i].text.is_empty() { word(mut f.words, L_MORE + i, x, y, 0.0, MORE_LOW - half - MORE_STEP * i.to_f64(), 0.5, ASH, text) } }
 }
 
-/// The message in the right column, in the first place that no server has taken.
-fn Anatomy.draw_side(a: Anatomy, mut f: Frame, ox: f64, oy: f64, keep: f64) {
+/// What an empty side has to say. On the right the message takes the first place that no server has. When macOS shares
+/// almost nothing there are no sides, and it stands below the rest.
+fn Anatomy.draw_sides(a: Anatomy, mut f: Frame, p: Pose) {
+    let show = fade(a.now, 0.4, 0.16) * p.keep * a.lit_rest()
+    if !a.labels[L_NO_FILES].text.is_empty() { word(mut f.words, L_NO_FILES, p.ox * FILE_DEPTH - SIDE_X, p.oy * FILE_DEPTH + SIDE_PLACES[0].1, 0.0, NAME_LOW, 1.0, ASH, show) }
     if a.labels[L_SIDE].text.is_empty() { return }
+    if !a.labels[L_MORE].text.is_empty() && a.veins[0].life.is_free() {
+        let (x, y, half) = a.heart_at(p)
+        for i in 0..3 { if !a.labels[L_SIDE + i].text.is_empty() { word(mut f.words, L_SIDE + i, x, y, 0.0, MORE_LOW - half - MORE_STEP * i.to_f64() - MORE_STEP * 2.6, 0.5, ASH, show) } }
+        return
+    }
     let place: u64 = 0
     while place < a.veins.len() - 1 && !a.veins[place].life.is_free() { place += 1 }
-    let y = oy * SERVER_DEPTH + SERVER_ROWS[place] + 6.0
-    for i in 0..3 { if !a.labels[L_SIDE + i].text.is_empty() { word(mut f.words, L_SIDE + i, ox * SERVER_DEPTH + SIDE_X, y, 0.0, -SIDE_STEP * i.to_f64(), 0.0, MUTED, 0.9 * fade(a.now, 0.4, 0.16) * keep) } }
+    let y = p.oy * SERVER_DEPTH + SIDE_PLACES[place].1
+    for i in 0..3 { if !a.labels[L_SIDE + i].text.is_empty() { word(mut f.words, L_SIDE + i, p.ox * SERVER_DEPTH + SIDE_X, y, 0.0, NAME_LOW - SIDE_STEP * i.to_f64(), 0.0, ASH, show) } }
 }

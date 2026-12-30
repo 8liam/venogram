@@ -1,8 +1,7 @@
 /// Draws a made-up app through the app's own renderer into a PNG, so that the look can be judged without a screen.
-/// The picture says that its data is synthetic.
+/// Every name and number in it is invented.
 namespace lab
 
-const PICTURE: u64 = 1096
 /// The app icon in the middle. Every Mac has this one.
 const ICON_PID: i32 = 1
 
@@ -14,38 +13,46 @@ fn server(id: u64, owner: u64, move label: model.Label, address: str, count: u32
     model.Server { id, owner, label: move label, address: address.clone(), port: 443, proto: "TCP", count, sent, got }
 }
 
-/// The app of the pictures in docs/evidence. `later` adds one file and one server.
-fn snapshot(later: bool) -> model.Snapshot {
-    let s = model.Snapshot {
-        target: ICON_PID, seq: 1, at_ns: if later { 2_000_000_000 } else { 1_000_000_000 }, flows_ready: true, notes: []
-        procs: [proc(1, 0, "Sample Editor", 0.02, 180), proc(2, 1, "Renderer", 0.16, 420), proc(3, 1, "Networking", 0.12, 160), proc(4, 1, "Sync helper", 0.06, 70), proc(5, 1, "Graphics", 0.05, 300), proc(6, 2, "Spell check", 0.01, 40), proc(7, 3, "Indexer", 0.0, 60), proc(8, 1, "Crash reporter", 0.0, 20)]
-        files: [file(11, 1, "draft-07.txt", "Documents"), file(12, 1, "session.log", "Logs"), file(13, 4, "library.db", "Application Support"), file(14, 1, "notes.txt", "Desktop"), file(15, 2, "Inter.ttc", "Fonts"), file(16, 5, "shader.cache", "Caches"), file(17, 1, "index.db", "Caches")]
-        servers: [server(21, 3, .Network("Cloudflare"), "192.0.2.44", 5, 9000.0, 29000.0), server(22, 3, .Network("Amazon AWS"), "198.51.100.7", 2, 900.0, 3100.0), server(23, 2, .Network("Google"), "192.0.2.8", 1, 200.0, 800.0)]
-    }
+/// What a picture shows. The last three are frozen with the pointer on an item.
+@derive(Copy, Eq) pub enum Subject { Much, Few, System, Server, File, Process }
+pub fn subject(name: str) -> Option<Subject> { match name { "much" => .Some(.Much), "few" => .Some(.Few), "system" => .Some(.System), "server" => .Some(.Server), "file" => .Some(.File), "process" => .Some(.Process), _ => .None } }
+
+/// A made-up app. `later` adds one file and one server.
+fn snapshot(what: Subject, later: bool) -> model.Snapshot {
+    let s = model.Snapshot { target: ICON_PID, seq: 1, at_ns: if later { 2_000_000_000 } else { 1_000_000_000 }, flows_ready: true, notes: [], procs: [proc(1, 0, "Sample Editor", 0.02, 180)], files: [], servers: [] }
+    if what == Subject.System { s.notes.push(model.Note.SystemOwned); s.procs[0].readable = false; return s }
+    if what == Subject.Few { s.procs.push(proc(2, 1, "SetStoreUpdateService", 0.06, 40)); return s }
+    s.procs = [proc(1, 0, "Sample Editor", 0.02, 180), proc(2, 1, "Renderer", 0.16, 420), proc(3, 1, "Networking", 0.12, 160), proc(4, 1, "Sync helper", 0.06, 70), proc(5, 1, "Graphics", 0.05, 300), proc(6, 2, "SetStoreUpdateService", 0.01, 40), proc(7, 3, "Indexer", 0.0, 60), proc(8, 1, "Crash reporter", 0.0, 20)]
+    s.files = [file(11, 1, "draft-07.txt", "Documents"), file(12, 1, "session.log", "Logs"), file(13, 4, "library.db", "Application Support"), file(14, 1, "holiday photos.png", "Desktop")]
+    if !later { s.files.push(file(15, 2, "Inter.ttc", "Fonts")) }
+    s.servers = [server(21, 3, .Network("Cloudflare"), "104.16.124.96", 5, 9000.0, 29000.0), server(22, 3, .Network("Amazon AWS"), "198.51.100.7", 2, 900.0, 3100.0), server(23, 2, .Network("Google"), "192.0.2.8", 1, 200.0, 800.0), server(24, 3, .Bare, "203.0.113.90", 1, 0.0, 0.0)]
+    for i in 0..31 { s.files.push(model.File { quiet: true, ..file(100 + i, 1, "part $i", "Frameworks") }) }
     if later {
         s.files.push(file(18, 1, "export.pdf", "Desktop"))
-        s.servers.push(server(24, 3, .Bare, "203.0.113.90", 1, 0.0, 0.0))
+        s.servers.push(server(25, 3, .Network("Fastly"), "199.232.49.57", 1, 0.0, 0.0))
     }
     s
 }
 
-/// The picture `seconds` after the glass opened. A file and a server arrive at 1.2.
-pub fn look(path: str, seconds: f64) -> bool needs { venogram.Base, venogram.Ct, venogram.Desk, venogram.Mtl, venogram.Os, venogram.Pic, venogram.Rt } {
+/// The picture `seconds` after the glass opened, `px` pixels wide. A file and a server arrive at 1.2. With `over` it is
+/// what the app lays over a live view, else it stands alone as in a clip.
+pub fn look(path: str, what: Subject, seconds: f64, px: u64, over: bool) -> bool needs { venogram.Base, venogram.Ct, venogram.Desk, venogram.Mtl, venogram.Os, venogram.Pic, venogram.Rt } {
     let .Some(r) = venogram.Renderer.new() else { return false }
-    let canvas = venogram.Canvas.new(r, PICTURE, anatomy.RADIUS)
+    let canvas = venogram.Canvas.new(r, px, anatomy.RADIUS)
     let a = anatomy.Anatomy.new()
     a.open(.App { pid: ICON_PID, title: "Sample Editor" }, false)
-    a.say("Synthetic data")
-    a.take(snapshot(false))
+    a.take(snapshot(what, false))
+    let at: Option<(f64, f64)> = match what { .Server => .Some((112.0, 8.0)), .File => .Some((-112.0, 8.0)), .Process => .Some((0.0, 200.0)), _ => .None }
     let t: f64 = 0.0
     let added = false
     while t < seconds {
         a.step(1.0 / 60.0, 0.0, 0.0)
         t += 1.0 / 60.0
-        if t > 1.2 && !added { added = true; a.take(snapshot(true)) }
+        if t > 1.2 && !added && what == Subject.Much { added = true; a.take(snapshot(what, true)) }
+        if t > 1.2 && at is .Some((x, y)) { a.freeze("14:02:07"); a.point(x, y) }
     }
     let s = venogram.Scene { frame: anatomy.Frame.new(), icon: .Some(venogram.icon_of(r.dev, ICON_PID)), t: a.beatclock, wave: 1.0 }
     a.frame(mut s.frame)
-    canvas.draw(r, s, a.labels, anatomy.opening(t + 0.012), venogram.BACKDROP)
+    canvas.draw(r, s, a.labels, anatomy.opening(t + 0.012), if over { venogram.NOTHING } else { venogram.BACKDROP }, !over)
     match canvas.image() { .Some(i) => venogram.save_png(i, path), .None => false }
 }

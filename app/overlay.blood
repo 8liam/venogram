@@ -68,7 +68,7 @@ const EVERYWHERE: u64 = 1 | 16 | 64 | 256
 const TINY: f64 = 0.001
 
 /// One display, or half of one with `--split`.
-struct Pane { frame: Rect, win: Obj, number: i64, lens: Obj, metal: Obj, link: Obj, hz: f64, scale: f64, live: bool, atlas: Atlas, shown: bool }
+struct Pane { frame: Rect, win: Obj, number: i64, lens: Obj, metal: Obj, link: Obj, hz: f64, scale: f64, live: bool, dye: Dye, atlas: Atlas, shown: bool }
 
 /// What to show in this frame.
 pub struct Scene { pub frame: anatomy.Frame, pub icon: Option<Obj>, pub t: f64, pub wave: f64 }
@@ -83,7 +83,7 @@ pub fn Overlay.new(target: Obj, mode: Obj, fallback: bool, split: bool) -> Overl
 pub fn Overlay.lose_half(mut o: Overlay) { o.split = false }
 
 /// Makes a panel for every display as they are now, and drops the old ones.
-pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Audio, Back, Base, Ct, Keys, Kit, Os, Post, Rt, Win } {
+pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Audio, Back, Base, Ct, Keys, Kit, Mtl, Os, Post, Rt, Win } {
     for i in 0..o.panes.len() {
         Win.invalidate(o.panes[i].link)
         Rt.release(o.panes[i].link)
@@ -91,6 +91,7 @@ pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Audio, Back, Base, C
         Rt.release(o.panes[i].win)
         Rt.release(o.panes[i].lens)
         Rt.release(o.panes[i].metal)
+        o.panes[i].dye.free()
         Rt.release(o.panes[i].atlas.tex)
     }
     o.panes.clear()
@@ -106,7 +107,7 @@ pub fn Overlay.rebuild(mut o: Overlay, r: Renderer) needs { Audio, Back, Base, C
     }
 }
 
-fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { Back, Base, Ct, Kit, Rt, Win } {
+fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { Back, Base, Ct, Kit, Mtl, Rt, Win } {
     let scale = Win.backing_scale(screen)
     let win = Win.init_window(Base.alloc(Win.c_panel()), move Rect { x: f.x, y: f.y, w: f.w, h: f.h }, PANEL_STYLE, BUFFERED, false)
     Win.set_opaque(win, false)
@@ -122,7 +123,7 @@ fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { B
     let lens = Base.new(Win.c_layer())
     Win.set_frame(lens, move Rect { x: 0.0, y: 0.0, w: SIZE, h: SIZE })
     let live = false
-    if !o.fallback { if backdrop(scale) is .Some(b) { Win.add_sublayer(lens, b); live = true } }
+    if !o.fallback { if backdrop(scale) is .Some((film, rim)) { Win.add_sublayer(lens, film); Win.add_sublayer(lens, rim); live = true } }
     let metal = Base.new(Win.c_metal_layer())
     Win.set_device(metal, r.dev)
     Win.set_format(metal, BGRA8)
@@ -141,7 +142,7 @@ fn Overlay.pane(o: Overlay, r: Renderer, screen: Obj, f: Rect) -> Pane needs { B
     let _ = Rt.retain(link)
     Win.add_to_runloop(link, Kit.main_runloop(Kit.c_runloop()), o.mode)
     Win.pause(link, true)
-    Pane { frame: f, win, number: Win.number(win), lens, metal, link, hz: Win.max_fps(screen).to_f64(), scale, live, atlas: Atlas.new(r.dev, scale), shown: false }
+    Pane { frame: f, win, number: Win.number(win), lens, metal, link, hz: Win.max_fps(screen).to_f64(), scale, live, dye: Dye.new(r.dev, (SIZE * scale).to_u64()), atlas: Atlas.new(r.dev, scale), shown: false }
 }
 
 /// The pane that holds `p`, or the nearest thing to it.
@@ -223,8 +224,8 @@ pub fn Overlay.show(mut o: Overlay, r: Renderer, at: Pt, open: f64, s: Scene, la
             o.panes[i].atlas.fit(s.frame, labels, mut o.sheet)
             if Win.next_drawable(o.panes[i].metal) is .Some(d) {
                 let cb = Mtl.command_buffer(r.queue)
-                let light = Light { t: s.t, scale: o.panes[i].scale, open: 1.0, film: if o.panes[i].live { FILM } else { FILM_ALONE }, radius: anatomy.RADIUS, wave: s.wave }
-                r.paint(cb, Win.texture(d), Clear { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }, light, s.frame, o.sheet, s.icon, o.panes[i].atlas.tex)
+                let light = Light { t: s.t, scale: o.panes[i].scale, open: 1.0, alone: !o.panes[i].live, radius: anatomy.RADIUS, wave: s.wave }
+                r.paint(cb, Win.texture(d), NOTHING, light, s.frame, o.sheet, s.icon, o.panes[i].atlas.tex, o.panes[i].dye)
                 Mtl.commit(cb)
                 if is_scheduled(cb) { Win.present(d) }
             }
@@ -245,5 +246,10 @@ pub fn Overlay.hide(mut o: Overlay) needs { Win } {
     o.catch_mouse(false)
     if o.linked is .Some(i) { Win.pause(o.panes[i].link, true) }
     o.linked = .None
+    // Shrunk away first: WindowServer keeps a window with backdrops for a quarter of a second after it was ordered out.
+    Win.tx_begin(Win.c_tx())
+    Win.tx_no_actions(Win.c_tx(), true)
+    for p in o.panes { if p.shown { Win.set_transform(p.lens, move Affine { a: TINY, b: 0.0, c: 0.0, d: TINY, tx: 0.0, ty: 0.0 }) } }
+    Win.tx_commit(Win.c_tx())
     for i in 0..o.panes.len() { if o.panes[i].shown { Win.order_out(o.panes[i].win, .None); o.panes[i].shown = false } }
 }

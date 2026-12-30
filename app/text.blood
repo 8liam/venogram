@@ -25,9 +25,9 @@ pub shareable extern service Ct {
     @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") fn upload(t: Obj, move r: Region, level: u64, data: std.ffi.Ptr<u8>, row: u64)
 }
 
-/// Every label has a cell of this size in points. No label in the design is wider than 230.
+/// Every label has a cell of this size in points. No label in the design is wider than 250.
 const CELL_W: f64 = 256.0
-const CELL_H: f64 = 24.0
+const CELL_H: f64 = 30.0
 const COLUMNS: u64 = 4
 /// Cells: one for each label of the anatomy and some for the app's own.
 const CELLS: u64 = 64
@@ -40,7 +40,7 @@ pub struct Sheet { pub words: Vec<anatomy.Inst>, pub notes: Vec<anatomy.Inst> }
 
 pub fn Sheet.new() -> Sheet { Sheet { words: Vec.with_capacity<anatomy.Inst>(64), notes: Vec.with_capacity<anatomy.Inst>(32) } }
 
-fn weight(f: anatomy.Face) -> f64 { match f { .Title => 0.40, .Strong => 0.30, .Body => 0.23, .Small => 0.23 } }
+fn weight(f: anatomy.Face) -> f64 { match f { .Title => 0.40, .Head => 0.40, .Strong => 0.30, .Body => 0.23, .Small => 0.23 } }
 
 pub fn Atlas.new(dev: Obj, scale: f64) -> Atlas needs { Ct } {
     let (w, h) = ((CELL_W * scale).to_u64() * COLUMNS, (CELL_H * scale).to_u64() * (CELLS / COLUMNS))

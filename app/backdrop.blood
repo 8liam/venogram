@@ -1,4 +1,5 @@
-/// The live view through the glass: a WindowServer backdrop, a tone curve and a warp mesh. It never reads a pixel.
+/// The live view through the glass, in two WindowServer backdrops: the film shows the window dim, grey and soft, and the
+/// rim shows it plain and sharply bent. Neither ever reads a pixel.
 /// All of it is private, so every part is looked up at run time and a missing one means the drawn film instead.
 namespace venogram
 
@@ -20,68 +21,84 @@ pub extern service Back {
     fn has_method(c: Obj, s: Sel) -> Option<Obj> = "class_getClassMethod"
 }
 
-/// Quads along each side of the warp mesh.
-const MESH_N: u64 = 28
-const BLUR: f64 = 1.0
-/// Turns light windows into a dark negative and keeps dark ones dark.
-const TONES: [f64; 4] = [0.0, -0.4, 1.9, 0.0]
-const TINT: [f32; 20] = [
-    0.126, 0.248, 0.046, 0.0, 0.0,
-    0.240, 0.472, 0.088, 0.0, 0.0,
-    0.285, 0.560, 0.105, 0.0, 0.0,
+/// Quads around and across the rim's mesh.
+const AROUND: u64 = 120
+const ACROSS: u64 = 5
+/// Where the rim takes its view from, in points inside the edge at its inner side and outside the edge at its outer side.
+const RIM_FROM: f64 = 28.0
+const RIM_TO: f64 = 8.0
+/// The film reaches this far below the rim, and the rim ends this far inside the edge, where the shader draws a lip.
+const LAP: f64 = 1.5
+const LIP: f64 = 0.8
+/// So soft that text under the film turns to shade and never competes with a label.
+const FILM_BLUR: f64 = 5.0
+const RIM_BLUR: f64 = 0.7
+/// Brightness only, and little of it: a white page behind the film is a dark grey.
+const DIM: [f32; 20] = [
+    0.060, 0.118, 0.022, 0.0, 0.0,
+    0.060, 0.118, 0.022, 0.0, 0.0,
+    0.064, 0.126, 0.024, 0.0, 0.0,
     0.0, 0.0, 0.0, 1.0, 0.0,
 ]
 
-/// A square layer as wide as the glass that shows what lies behind it, or nothing when macOS lacks a part of it.
-pub fn backdrop(scale: f64) -> Option<Obj> needs { Back, Base, Rt } {
+/// The two layers of the live view, from below to above, or nothing when macOS lacks a part of them.
+pub fn backdrop(scale: f64) -> Option<(Obj, Obj)> needs { Back, Base, Rt } {
     let .Some(c_backdrop) = Rt.cls(c"CABackdropLayer") else { return .None }
     let .Some(c_filter) = Rt.cls(c"CAFilter") else { return .None }
     let .Some(c_mesh) = Rt.cls(c"CAMeshTransform") else { return .None }
     if Back.has_method(c_filter, Rt.sel(c"filterWithType:")).is_none() { return .None }
     if Back.has_method(c_mesh, Rt.sel(c"meshTransformWithVertexCount:vertices:faceCount:faces:depthNormalization:")).is_none() { return .None }
-    let .Some(blur) = Back.filter(c_filter, ns("gaussianBlur")) else { return .None }
-    let .Some(curve) = Back.filter(c_filter, ns("luminanceCurveMap")) else { return .None }
-    let .Some(tint) = Back.filter(c_filter, ns("colorMatrix")) else { return .None }
-    let .Some(mesh) = warp(c_mesh) else { return .None }
+    let .Some(soft) = blur(c_filter, FILM_BLUR) else { return .None }
+    let .Some(calm) = blur(c_filter, RIM_BLUR) else { return .None }
+    let .Some(dim) = Back.filter(c_filter, ns("colorMatrix")) else { return .None }
+    Back.set_value(dim, Back.matrix_value(Back.c_value(), ColorMatrix { m: DIM }, c"{CAColorMatrix=ffffffffffffffffffff}"), ns("inputColorMatrix"))
+    let .Some(rim_mesh) = ring(c_mesh) else { return .None }
+    let on_film: [Obj; 2] = [soft, dim]
+    let on_rim: [Obj; 1] = [calm]
+    let .Some(film) = view(c_backdrop, scale, anatomy.FILM_RADIUS + LAP, Base.array(Base.c_array(), on_film, 2)) else { return .None }
+    // Round by its corners. A mesh would leave single bright pixels where its quads meet, and on black they show.
+    Back.set_value(film, num(anatomy.FILM_RADIUS + LAP), ns("cornerRadius"))
+    Back.set_value(film, yes(), ns("masksToBounds"))
+    // The rim is as large as everything drawn for the glass, so that its mesh can reach a little past the edge.
+    let .Some(rim) = view(c_backdrop, scale, SIZE * 0.5, Base.array(Base.c_array(), on_rim, 1)) else { return .None }
+    Back.set_value(rim, rim_mesh, ns("meshTransform"))
+    .Some((film, rim))
+}
+
+fn blur(c_filter: Obj, radius: f64) -> Option<Obj> needs { Back, Base } {
+    let .Some(f) = Back.filter(c_filter, ns("gaussianBlur")) else { return .None }
+    Back.set_value(f, num(radius), ns("inputRadius"))
+    .Some(f)
+}
+
+/// A square backdrop that reaches `reach` from the middle of the glass.
+fn view(c_backdrop: Obj, scale: f64, reach: f64, filters: Obj) -> Option<Obj> needs { Back, Base } {
     let .Some(b) = Back.layer(c_backdrop) else { return .None }
-    Back.set_value(blur, num(BLUR), ns("inputRadius"))
-    let tones: [Obj; 4] = [num(TONES[0]), num(TONES[1]), num(TONES[2]), num(TONES[3])]
-    Back.set_value(curve, Base.array(Base.c_array(), tones, 4), ns("inputValues"))
-    Back.set_value(curve, num(1.0), ns("inputAmount"))
-    Back.set_value(tint, Back.matrix_value(Back.c_value(), ColorMatrix { m: TINT }, c"{CAColorMatrix=ffffffffffffffffffff}"), ns("inputColorMatrix"))
-    Back.set_frame(b, move Rect { x: PAD, y: PAD, w: anatomy.RADIUS * 2.0, h: anatomy.RADIUS * 2.0 })
+    Back.set_frame(b, move Rect { x: SIZE * 0.5 - reach, y: SIZE * 0.5 - reach, w: reach * 2.0, h: reach * 2.0 })
     Back.set_value(b, yes(), ns("windowServerAware"))
     Back.set_value(b, num(scale), ns("scale"))
-    let filters: [Obj; 3] = [blur, curve, tint]
-    Back.set_filters(b, Base.array(Base.c_array(), filters, 3))
-    Back.set_value(b, mesh, ns("meshTransform"))
+    Back.set_filters(b, filters)
     .Some(b)
 }
 
-/// A square grid squeezed onto the disc. A round mesh with one centre point makes WindowServer draw spikes across the
-/// display, so every quad here keeps a real area.
-fn warp(c_mesh: Obj) -> Option<Obj> needs { Back, Base } {
-    let w = MESH_N + 1
-    let vs: Vec<MeshVertex> = Vec.with_capacity<MeshVertex>(w * w)
-    for j in 0..w {
-        for i in 0..w {
-            let gx = i.to_f64() / MESH_N.to_f64() * 2.0 - 1.0
-            let gy = j.to_f64() / MESH_N.to_f64() * 2.0 - 1.0
-            let dx = gx * std.f64.sqrt(1.0 - gy * gy * 0.5)
-            let dy = gy * std.f64.sqrt(1.0 - gx * gx * 0.5)
-            let r = std.f64.sqrt(dx * dx + dy * dy)
-            // BEND stays under 1 / 7, so the curve never turns back and the rim never mirrors.
-            let k = anatomy.ZOOM * (1.0 - anatomy.BEND * std.f64.pow(r, anatomy.POWER))
-            vs.push(MeshVertex { fx: 0.5 + dx * k * 0.5, fy: 0.5 + dy * k * 0.5, x: 0.5 + dx * 0.5, y: 0.5 + dy * 0.5, z: 0.0 })
+/// A corner that lies at (`x`, `y`) points from the middle and shows what is `from` times as far out.
+fn corner(x: f64, y: f64, from: f64) -> MeshVertex { MeshVertex { fx: 0.5 + x * from / SIZE, fy: 0.5 + y * from / SIZE, x: 0.5 + x / SIZE, y: 0.5 + y / SIZE, z: 0.0 } }
+
+/// The rim: a ring that squeezes the plain window together, the more the nearer to the film.
+fn ring(c_mesh: Obj) -> Option<Obj> needs { Back, Base } {
+    let vs: Vec<MeshVertex> = Vec.with_capacity<MeshVertex>(AROUND * (ACROSS + 1))
+    for j in 0..=ACROSS {
+        let k = j.to_f64() / ACROSS.to_f64()
+        let at = anatomy.FILM_RADIUS + (anatomy.RIM - LIP) * k
+        let from = anatomy.RADIUS - RIM_FROM * (1.0 - k) * (1.0 - k) + RIM_TO * k * k * k
+        for i in 0..AROUND {
+            let turn = i.to_f64() / AROUND.to_f64() * TURN
+            vs.push(corner(std.f64.cos(turn) * at, std.f64.sin(turn) * at, from / at))
         }
     }
-    let faces: Vec<MeshFace> = Vec.with_capacity<MeshFace>(MESH_N * MESH_N)
-    let row = w.to_u32()
-    for j in 0..MESH_N {
-        for i in 0..MESH_N {
-            let a = (j * w + i).to_u32()
-            faces.push(MeshFace { i: [a, a + 1, a + row + 1, a + row], w: [0.0, 0.0, 0.0, 0.0] })
-        }
-    }
+    let faces: Vec<MeshFace> = Vec.with_capacity<MeshFace>(AROUND * ACROSS)
+    for j in 0..ACROSS { for i in 0..AROUND { let n = (i + 1) % AROUND; faces.push(quad(j * AROUND + i, j * AROUND + n, (j + 1) * AROUND + n, (j + 1) * AROUND + i)) } }
     Back.mesh(c_mesh, vs.len(), vs.view_of(), faces.len(), faces.view_of(), ns("none"))
 }
+const TURN: f64 = 6.283185307179586
+fn quad(a: u64, b: u64, c: u64, d: u64) -> MeshFace { MeshFace { i: [a.to_u32(), b.to_u32(), c.to_u32(), d.to_u32()], w: [0.0, 0.0, 0.0, 0.0] } }

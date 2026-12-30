@@ -1,4 +1,4 @@
-/// The app icon, drawn by the app's own renderer: the glass on a dark rounded square, with nothing written on it.
+/// The app icon, drawn by the app's own renderer: the glass on a rounded square of paper, with nothing written on it.
 namespace venogram
 
 /// CoreGraphics for what lies behind the glass. A path, a gradient and a colour space are freed as they come.
@@ -18,30 +18,27 @@ const SQUARE: f64 = 824.0
 const CORNER: f64 = 185.4
 /// Diameter of the glass as a part of the square.
 const GLASS_PART: f64 = 0.80
-/// From `#0B1A24` below to `#04070A` above, in red, green, blue and alpha.
-const SHADES: [f64; 8] = [0.043, 0.102, 0.141, 1.0, 0.016, 0.027, 0.039, 1.0]
+/// From below to above, in red, green, blue and alpha: warm paper, so that the dark film stands out.
+const SHADES: [f64; 8] = [0.800, 0.775, 0.735, 1.0, 0.965, 0.950, 0.920, 1.0]
 /// Radius of the glass in points. Next to a glass of this size the lines, the rim and the dots are big, because the
 /// icon must be clear at 32 pixels.
 const GLASS: f64 = 108.0
-const BONE_WIDE: f64 = 4.4
-const VEIN_WIDE: f64 = 6.0
-const HEART: f64 = 23.0
-const RIM: f64 = 3.0
+/// Radii of its vessels at the root and at the tip.
+const WIDE: (f64, f64) = (11.0, 4.0)
+/// Where the tree stands: below the edge of the film, so that it comes out of the rim.
+const ROOT: (f64, f64) = (0.0, -112.0)
 
-/// The heart, two bones and three veins. No app, no names.
+/// The tree without an app: bone to the left and up, blood to the right. No names.
 fn emblem() -> anatomy.Frame {
     let f = anatomy.Frame.new()
-    let up = anatomy.Curve { x0: -4.0, y0: 20.0, bx: -8.0, by: 38.0, cx: -26.0, cy: 46.0, x1: -24.0, y1: 72.0 }
-    let down = anatomy.Curve { x0: -4.0, y0: -20.0, bx: 0.0, by: -38.0, cx: -30.0, cy: -46.0, x1: -24.0, y1: -72.0 }
-    for k in [up, down] { anatomy.link(mut f.links, k, anatomy.BONE, BONE_WIDE, 1.0, 0.0, 0.0, 0.2); anatomy.dot(mut f.dots, k.x1, k.y1, 8.0, anatomy.BONE, 1.0, 0.2, 0.0) }
-    for (x, y) in [(62.0f64, 52.0f64), (78.0, 0.0), (62.0, -52.0)] {
-        anatomy.link(mut f.links, anatomy.Curve { x0: 10.0, y0: y * 0.12, bx: 38.0, by: y * 0.12, cx: x - 34.0, cy: y, x1: x, y1: y }, anatomy.VEIN, VEIN_WIDE, 1.0, 0.0, 0.0, 0.5)
-        anatomy.dot(mut f.dots, x, y, 9.5, anatomy.SERVER, 1.0, 0.2, 0.0)
-    }
-    // The rim of the glass alone is too thin for the smallest sizes.
-    anatomy.plate(mut f.plates, .Ring, 0.0, 0.0, GLASS - RIM, GLASS - RIM, GLASS - RIM, RIM, anatomy.BONE, 0.42)
-    anatomy.plate(mut f.plates, .Tile, -6.0, 0.0, HEART, HEART, HEART * 0.45, 0.0, anatomy.BONE, 1.0)
+    for (x, y) in [(-58.0f64, -6.0f64), (-46.0, 42.0), (4.0, 68.0)] { sprout(mut f.bones, x, y, -4.0); anatomy.mark(mut f.marks, .Cell, x, y, 10.0, anatomy.BONE, 1.0, 0.2, 0.0) }
+    for (x, y) in [(60.0f64, -6.0f64), (50.0, 42.0)] { sprout(mut f.veins, x, y, 5.0); anatomy.mark(mut f.marks, .Cell, x, y, 10.0, anatomy.BLOOD, 1.0, 0.3, 0.0) }
     f
+}
+
+fn sprout(mut out: Vec<anatomy.Inst>, x: f64, y: f64, aside: f64) {
+    let rise = y - ROOT.1
+    anatomy.vessel(mut out, anatomy.Curve { x0: ROOT.0 + aside, y0: ROOT.1, bx: ROOT.0 + aside * 1.4, by: ROOT.1 + rise * 0.55, cx: x * 0.62, cy: y - rise * 0.30, x1: x, y1: y }, WIDE, 1.0, 1.0, 0.0, 0.0, 0.5)
 }
 
 /// Draws the icon into a PNG file of 1024 by 1024 pixels.
@@ -49,7 +46,7 @@ pub fn draw_icon(r: Renderer, path: str) -> bool needs { Base, Ct, Desk, Mtl, Pa
     let side = SQUARE * GLASS_PART * breadth(GLASS) / (2.0 * GLASS)
     let c = Canvas.new(r, side.to_u64(), GLASS)
     defer c.free()
-    c.draw(r, Scene { frame: emblem(), icon: .None, t: 0.0, wave: 0.0 }, [], 1.0, NOTHING)
+    c.draw(r, Scene { frame: emblem(), icon: .None, t: 0.0, wave: 0.0 }, [], 1.0, NOTHING, true)
     let .Some(glass) = c.image() else { return false }
     defer Base.cf_release(glass)
     let space = Desk.rgb()
