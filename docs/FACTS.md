@@ -17,6 +17,10 @@ Needs an Apple silicon Mac with macOS 26 or later and Apple's Command Line Tools
 
 If the clone is on an external disk, macOS asks about removable volumes when the app reads its resources. Copy the app elsewhere first: `cp -R build/Venogram.app /Applications/`.
 
+## Download
+
+Releases: https://github.com/8liam/venogram/releases, one zip and its SHA-256. The app is signed ad hoc and not notarized, so macOS blocks the first launch. Allow it once in System Settings, Privacy & Security, Open Anyway. GitHub Actions builds each release from a `v*` tag after the tests, the data check and one opening of the glass have passed.
+
 ## Use
 
 - Hold right Option for a moment. The glass opens under the pointer. Let go and it is gone.
@@ -55,7 +59,7 @@ When another program keeps the GPU at 100 percent, every window on the Mac is dr
 - Clips show the anatomy on a dark background and never the window behind the glass.
 - System dialogs and the login window lie above the glass.
 - While another program fills the GPU the glass stutters.
-- Tested on macOS 27.0.1 only.
+- Tested by eye on macOS 27.0.1 only. In CI, macOS 26.7.3 on a virtual machine runs the tests and the data check, and opens the glass once without a permission. Nobody has seen the glass there.
 
 ## Untested
 
@@ -63,7 +67,7 @@ When another program keeps the GPU at 100 percent, every window on the Mac is dr
 - 120 Hz displays. On this display a frame uses less than a tenth of the time that 120 Hz allows, at the median.
 - A real finger on the key. All presses were posted by a program.
 - The sounds, judged by ear.
-- macOS 26, and any version but 27.0.1.
+- How the glass looks and how smoothly it moves on macOS 26, and anything on a version other than 26.7.3 and 27.0.1.
 
 ## Pictures that may be used
 
@@ -90,4 +94,6 @@ To make more: [DEMO.md](DEMO.md) explains the stage.
 - `scripts/test.sh`: all unit tests and type checks.
 - `scripts/check-data.sh`: compares with `lsof` and `ps`.
 - `scripts/check-screen.sh CHECK...`: on-screen checks. Without a name it lists them. They wait until nobody has touched the Mac for 30 seconds.
+- `scripts/check-open.sh`: opens the glass once for 3 seconds, for CI.
+- `scripts/package.sh`: puts the built app in a zip in `dist/`, with its SHA-256.
 - `scripts/check-tour.sh`: looks into five or more real apps.

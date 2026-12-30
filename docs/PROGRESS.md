@@ -4,6 +4,12 @@
 - Next: the orchestrator's review. A demo clip of 15.7 seconds has been filmed and is kept outside the repo
 - Open problems: none known in the code. What could not be tested here is listed at the end of the results
 
+## Release 0.1.0
+
+To release: change `scripts/version.sh`, write `docs/releases/vX.Y.Z.md`, push, then push the tag `vX.Y.Z`. CI does the rest and refuses a tag that does not match the version.
+
+In CI, macOS 26.7.3 on a virtual machine runs the tests and the data check, and opens the glass once without a permission. Nobody has seen the glass there. Process names no longer lose their middle when two lines are enough, see entry 51 in [DECISIONS.md](DECISIONS.md).
+
 ## Redesign
 
 The glass is now an angiogram, described in [DESIGN.md](DESIGN.md). Why, and what lost, is in [DECISIONS.md](DECISIONS.md), entries 40 to 50. `vitals` and `model` are unchanged, and so are the shims: none.
@@ -55,7 +61,7 @@ Twice, on a Mac that had run out of memory, a frame never came back from WindowS
 - 120 Hz
 - A physical press of the key. All presses were posted
 - The sounds, judged by ear
-- Any macOS but 27.0.1
+- The look and the smoothness of the glass on any macOS but 27.0.1
 
 ## Added by the human after launch
 
