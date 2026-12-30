@@ -28,7 +28,7 @@ Would a stranger watching a silent 15-second clip understand it at once and want
 
 ## Hard limits
 
-- This repo stays private. No public release, post, package or upload.
+- This repo is public. Everything pushed can be read by anyone, history included. Releases come from a `v*` tag through GitHub Actions. No posts, package registries or other uploads.
 - Spend no money and create no accounts.
 - Never use sudo. Never disable SIP, Gatekeeper or other system protection.
 - Never bypass a macOS permission prompt. The core lens works without one.

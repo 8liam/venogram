@@ -212,8 +212,10 @@ Considered: the middle cut out, as before, and moving long names to the top plac
 
 ## 52. One CI job with two caches
 
-Considered: a job for each check. Every macOS job starts a machine, restores the compiler and is billed as a whole minute times ten in a private repo, while all compiling together is short. The compiler has a cache that changes with `blood.lock`. Packages and compiled code have a second one that starts from the last run. A push that only changes documents runs nothing. Releases are made from a tag by the same job, so nothing is released that was not tested.
+Considered: a job for each check. Every macOS job waits for a machine and restores the compiler, while all compiling together is short. The compiler has a cache that changes with `blood.lock`. Packages and compiled code have a second one that starts from the last run. A push that only changes documents runs nothing. Releases are made from a tag by the same job, so nothing is released that was not tested.
 
-## 53. The first release stays in the private repo
+## 53. The repo is public, for its CI and releases
 
-The human asked for a release and allowed a public repo if that is needed. It is not: Actions and releases work in a private one, and going public cannot be undone. Only people with access to the repo can download it. The app is signed ad hoc, because notarization needs a paid Apple account, so macOS asks once before it opens a downloaded copy.
+The human asked for a release through GitHub Actions and allowed a public repo if that is needed. It was: GitHub did not start macOS jobs in the private repo, and standard runners are free for public repos. Before that, every file and message of the whole history was searched for names, addresses, paths and keys, and every picture was looked at. Nothing private was found.
+
+The app is signed ad hoc, because notarization needs a paid Apple account, so macOS asks once before it opens a downloaded copy.
