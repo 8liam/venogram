@@ -23,7 +23,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "click")) { mouse(kCGEventLeftMouseDown, at); usleep(40000); mouse(kCGEventLeftMouseUp, at); }
         else if (!strncmp(a, "move=", 5)) { double x, y; if (sscanf(v, "%lf,%lf", &x, &y) == 2) { CGPoint to = {x, y}, from = at; for (int s = 1; s <= 24; s++) { at.x = from.x + (to.x - from.x) * s / 24; at.y = from.y + (to.y - from.y) * s / 24; mouse(kCGEventMouseMoved, at); usleep(8000); } moved = true; } }
         else if (!strncmp(a, "scroll=", 7)) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, atoi(v)); CGEventPost(kCGHIDEventTap, e); CFRelease(e); }
-        else if (!strncmp(a, "shot=", 5)) { char rect[64]; snprintf(rect, sizeof rect, "-R%s", getenv("SHOT") ? getenv("SHOT") : "200,360,600,600"); if (!fork()) { execl("/usr/sbin/screencapture", "screencapture", "-x", rect, v, NULL); _exit(1); } wait(NULL); }
+        else if (!strncmp(a, "shot=", 5)) { char rect[64]; snprintf(rect, sizeof rect, "-R%s", getenv("SHOT") ? getenv("SHOT") : "176,336,648,648"); if (!fork()) { execl("/usr/sbin/screencapture", "screencapture", "-x", rect, v, NULL); _exit(1); } wait(NULL); }
         else if (!strcmp(a, "key=right-command")) { codes[0] = 54; bits[0] = kCGEventFlagMaskCommand | 0x10; }
         else if (!strcmp(a, "key=control-option")) { keys = 2; codes[0] = 59; bits[0] = kCGEventFlagMaskControl | 0x1; codes[1] = 58; bits[1] = kCGEventFlagMaskAlternate | 0x20; }
         else if (strcmp(a, "key=right-option")) { fprintf(stderr, "unknown step %s\n", a); hold(false); return 1; }

@@ -25,7 +25,19 @@
     if (kind == 0) for (int k = 0; k < 3; k++) { NSRect q = NSMakeRect(214, 214 + k * 204, b.size.width - 250, 46); NSColor *c[3] = {[NSColor systemBlueColor], [NSColor systemOrangeColor], [NSColor systemTealColor]}; [c[k] setFill]; [[NSBezierPath bezierPathWithRoundedRect:q xRadius:9 yRadius:9] fill]; }
 }
 @end
+/// An icon for the stage, because the glass shows the icon of what it looks into: a sheet with a folded corner on blue.
+static int icon(NSString *file) {
+    NSBitmapImageRep *r = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:512 pixelsHigh:512 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:r];
+    NSGradient *g = [[NSGradient alloc] initWithStartingColor:[NSColor colorWithSRGBRed:.10 green:.36 blue:.86 alpha:1] endingColor:[NSColor colorWithSRGBRed:.33 green:.72 blue:.98 alpha:1]];
+    [g drawInBezierPath:[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(50, 50, 412, 412) xRadius:94 yRadius:94] angle:90];
+    NSBezierPath *page = [NSBezierPath new]; [page moveToPoint:NSMakePoint(166, 126)]; [page lineToPoint:NSMakePoint(346, 126)]; [page lineToPoint:NSMakePoint(346, 316)]; [page lineToPoint:NSMakePoint(276, 386)]; [page lineToPoint:NSMakePoint(166, 386)]; [page closePath];
+    page.lineJoinStyle = NSLineJoinStyleRound; page.lineWidth = 16; [NSColor.whiteColor set]; [page fill]; [page stroke];
+    [[NSColor colorWithSRGBRed:.16 green:.46 blue:.90 alpha:1] set]; for (int i = 0; i < 3; i++) NSRectFill(NSMakeRect(192, 170 + i * 48, i == 0 ? 80 : 128, 16));
+    return [[r representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES] ? 0 : 1;
+}
 int main(int argc, char **argv) { @autoreleasepool {
+    if (argc > 2 && !strcmp(argv[1], "icon")) return icon(@(argv[2]));
     if (argc > 2 && !strcmp(argv[1], "helper")) return helper(atof(argv[2]));
     BOOL solid = NO, lively = NO, online = NO; for (int i = 2; i < argc; i++) { solid |= !strcmp(argv[i], "solid"); lively |= !strcmp(argv[i], "live"); online |= !strcmp(argv[i], "online"); }
     if (lively) live(online);

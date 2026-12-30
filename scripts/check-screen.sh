@@ -56,7 +56,7 @@ full)
     i=0; while pgrep -x Full >/dev/null && [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done ;;
 reduced)
     # Nothing grows or swings: things only fade.
-    synthetic 0.3; stage 11; rm -f "$shots/reduced.mov"; screencapture -x -v -V 8 -R200,360,600,600 "$shots/reduced.mov" & film=$!
+    synthetic 0.3; stage 11; rm -f "$shots/reduced.mov"; screencapture -x -v -V 8 -R176,336,648,648 "$shots/reduced.mov" & film=$!
     sleep 1.2; start --at 500 420 --seconds 3.6 --pid $synthetic --reduced; sleep 1.7; echo more >&3; finish reduced; wait $film; kill $synthetic; synthetic=; exec 3>&-
     say "reduced contact sheet" "$("$root/scripts/contact-sheet.py" "$shots/reduced.mov" "$shots/reduced.png" | cut -d' ' -f1)" "(reduced $(get reduced), see $shots/reduced.png)" ;;
 idle)
@@ -78,13 +78,13 @@ leave)
     # Under the open glass: the window it looks into closes, the process it looks into quits, a display goes away. It has to go on drawing, however busy the GPU is.
     stage 20; start --at 500 420 --seconds 5; sleep 2.4; kill "$stage"; finish leave; grants leave
     say "leave the window closes" "$(is "$(get frames) > 60 && \"$(sed -n 's/^last_under pid=\([0-9]*\).*/\1/p' "$run/log")\" != \"$stage\"")" "($(get frames) frames, then another window)"
-    stage 14; synthetic 0.3; start --at 500 420 --seconds 5 --pid $synthetic; sleep 2.2; kill -9 $synthetic; synthetic=; sleep 0.7; shot quit 200,360,600,600; exec 3>&-; finish leave
+    stage 14; synthetic 0.3; start --at 500 420 --seconds 5 --pid $synthetic; sleep 2.2; kill -9 $synthetic; synthetic=; sleep 0.7; shot quit 176,336,648,648; exec 3>&-; finish leave
     say "leave the app quits" "$(is "$(get frames) > 60")" "($(get frames) frames, see $shots/quit.png)"
     start --seconds 6 --split --unplug; sleep 0.8; "$press" down wait=2200 up wait=500 down wait=700 up >/dev/null; finish leave
     say "leave a display goes away" "$(is "$(get opens) == 2")$(grep -q '^displays= [^ ]* live' "$run/log" || echo no)" "(opened $(get opens) times, then one panel is left, pointer $(/tmp/venogram-stage/pointer))" ;;
 life)
     # A look at a process that opens a file and a connection meanwhile, filmed and laid out frame by frame.
-    silence; synthetic 0.3; stage 12; mute=; rm -f "$shots/life.mov"; screencapture -x -v -V 9 -R200,360,600,600 "$shots/life.mov" & film=$!
+    silence; synthetic 0.3; stage 12; mute=; rm -f "$shots/life.mov"; screencapture -x -v -V 9 -R176,336,648,648 "$shots/life.mov" & film=$!
     sleep 1.2; start --at 500 420 --seconds 3.6 --pid $synthetic; sleep 1.7; echo more >&3; finish life; mute=--quiet; wait $film; kill $synthetic; synthetic=; exec 3>&-
     say "life contact sheet" "$("$root/scripts/contact-sheet.py" "$shots/life.mov" "$shots/life.png" | cut -d' ' -f1)" "(see $shots/life.png)"
     say "life sounds" "$(is "$(get loaded) == 4 && $(get played_open) == 1 && $(get played_close) == 1 && $(get played_vein) == 1 && $(get played_file) >= 1")" "(open $(get played_open), close $(get played_close), vein $(get played_vein), file $(get played_file))"
@@ -92,8 +92,8 @@ life)
 freeze)
     # Four frozen looks at a process: closed with the cross, a click outside, the hold key, and by saving a clip. The glass is centred at 500,660.
     rm -rf "$run/saves"; mkdir "$run/saves"; synthetic 0.3; stage 26; start --seconds 23 --folder "$run/saves" --pid $synthetic; sleep 0.6
-    "$press" move=500,660 down wait=1200 click up wait=700 shot="$shots/frozen.png" move=392,626 wait=400 shot="$shots/card-file.png" move=588,666 wait=400 shot="$shots/card-server.png" move=500,600 wait=400 shot="$shots/card-process.png" move=640,827 wait=300 shot="$shots/button.png" click wait=600 \
-        move=500,660 down wait=900 click up wait=300 move=900,660 wait=100 click wait=500 move=500,660 down wait=900 click up wait=400 down wait=300 up wait=400 move=500,660 down wait=900 click up wait=300 move=360,827 wait=200 click wait=200 >/dev/null; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish freeze; grants freeze
+    "$press" move=500,660 down wait=1200 click up wait=700 shot="$shots/frozen.png" move=388,652 wait=400 shot="$shots/card-file.png" move=612,652 wait=400 shot="$shots/card-server.png" move=500,796 wait=400 shot="$shots/card-process.png" move=636,810 wait=300 shot="$shots/button.png" click wait=600 \
+        move=500,660 down wait=900 click up wait=300 move=900,660 wait=100 click wait=500 move=500,660 down wait=900 click up wait=400 down wait=300 up wait=400 move=500,660 down wait=900 click up wait=300 move=364,810 wait=200 click wait=200 >/dev/null; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish freeze; grants freeze
     say "freeze closes with the cross, a click outside and the key" "$(is "$(get opens) == 4 && $(get freezes) == 4")" "(opened $(get opens), frozen $(get freezes))"
     say "freeze leaves only the click outside to the stage" "$([ "$clicks" = 900,420 ] && echo ok || echo no)" "($clicks)"
     say "freeze saves a clip from its button" "$([ -s "$run/saves/Venogram clip.mp4" ] && echo ok || echo no)" "($(get clip_frames) frames)" ;;
@@ -121,17 +121,17 @@ welcome)
     start --seconds 3; finish welcome; say "welcome only once" "$(is "$(get opens) == 0")" "(opened $(get opens))"
     settle new; start --seconds 6; sleep 1.6; "$press" down wait=600 up >/dev/null; finish welcome; say "welcome ends with the first hold" "$(is "$(get opens) == 1 && $(get frames) < 200")" "($(get frames) frames)" ;;
 fallback)
-    stage 7; start --at 500 420 --seconds 3 --fallback; sleep 1.2; shot fallback 200,360,600,600; finish fallback
+    stage 7; start --at 500 420 --seconds 3 --fallback; sleep 1.2; shot fallback 176,336,648,648; finish fallback
     say "fallback draws its own film" "$(is "\"$(get live)\" == \"false\" && $(get frames) > 100")" "(see $shots/fallback.png)" ;;
 split)
     # Half of the glass is on one panel and half on the other. Then the same without a seam.
-    stage 12; start --at 960 540 --seconds 3 --split; sleep 1.4; shot split 660,240,600,600; finish split
+    stage 12; start --at 960 540 --seconds 3 --split; sleep 1.4; shot split 636,216,648,648; finish split
     say "split two panels" "$(grep -q '960.0x1080.0.*960.0x1080.0' "$run/log" && echo ok || echo no)" "(see $shots/split.png)"
     start --orbit --seconds 5 --split; finish split; say "split crossing misses" "$(is "$(missed) <= 1")" "($(missed) of $(get intervals))" ;;
 hold)
     # One hold opens it. A tap and a hold with typing do not. Afterwards the desktop is the same, pixel for pixel.
-    stage 12; shot before 100,480,860,500; start --seconds 6; sleep 0.6
-    "$press" down wait=1400 up wait=600 down wait=60 up wait=400 down wait=40 other wait=500 up >/dev/null; sleep 0.4; shot after 100,480,860,500; finish hold; grants hold
+    stage 12; shot before 100,336,860,648; start --seconds 6; sleep 0.6
+    "$press" down wait=1400 up wait=600 down wait=60 up wait=400 down wait=40 other wait=500 up >/dev/null; sleep 0.4; shot after 100,336,860,648; finish hold; grants hold
     say "hold opens once" "$(is "$(get opens) == 1 && $(get cancelled) == 2")" "(opened $(get opens), cancelled $(get cancelled))"
     say "hold leaves the desktop as it was" "$(same "$shots/before.png" "$shots/after.png")" ;;
 kill)
