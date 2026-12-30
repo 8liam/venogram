@@ -98,8 +98,8 @@ Measured with version 0.1.0 on an Apple M6 with 32 GB, macOS 27.0.1 and one 1920
 |---|---|---|
 | Display intervals missed while the glass moves | 0 of 550 | 9 seconds, collecting data at the same time |
 | The same with a full tree | 0 of 549 | A real app with 96 processes, 114 files and 49 servers |
-| The same over five real apps | 0 of 908 | The glass visits each app in turn |
-| The same with all CPU cores busy | 0 of 550 | Another program at 1,160 percent CPU |
+| The same over five real apps | 0 of 906 | The glass visits each app in turn |
+| The same with all CPU cores busy | 0 of 550 | 12 busy processes on 12 cores, 0 percent idle |
 | The same while another app goes full screen | 2 of 521 | One run |
 | The same with the GPU at 100 percent | 62 of 396 | One run, with another program filling the GPU |
 | Main thread time for a frame | 0.66 ms median, 1.6 ms at the 99th percentile | Same run as the first row. A frame at 60 Hz lasts 16.7 ms |
@@ -107,7 +107,7 @@ Measured with version 0.1.0 on an Apple M6 with 32 GB, macOS 27.0.1 and one 1920
 | Main thread wakeups at rest | 0 | Over 15 seconds |
 | Desktop after the glass closes | Identical | Every pixel compared before and after |
 
-A gap longer than 1.5 display intervals counts as missed. The count leaves out the first interval after the glass opens, which can take 27 ms. The runs over five real apps, with all CPU cores busy and with the GPU at 100 percent were made before the glass was redesigned.
+A gap longer than 1.5 display intervals counts as missed. The count leaves out the first interval after the glass opens, which can take 27 ms. The run with the GPU at 100 percent was made before the glass was redesigned.
 
 Child processes, open files, sockets, memory and CPU time matched `lsof` and `ps` for a test process. A clip is H.264 video at 1080x1080 and 60 frames a second, up to 8 seconds long. The app is about 3 MB.
 
