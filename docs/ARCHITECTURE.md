@@ -35,7 +35,7 @@ All callbacks from Objective-C live in `app`, the root package. Blood allows `@c
 | `vitals/nettop.blood` | Line parser and stream reader |
 | `vitals/address.blood`, `vitals/names.blood` | Addresses, and address to label from `ranges.tsv` |
 | `vitals/sampler.blood`, `vitals/dump.blood` | The sampling loop and rates, and a snapshot as rows |
-| `anatomy/slots.blood` | Ranking, places, arrivals and departures |
+| `anatomy/slots.blood` | Ranking, places, arrivals and departures, the shape of the tree |
 | `anatomy/motion.blood` | Springs, beats, easing |
 | `anatomy/draw.blood`, `anatomy/frame.blood` | Instances for one frame, and the arrays that hold them |
 | `anatomy/words.blood`, `anatomy/card.blood` | Shortening names, rates and sizes, and the cards of a frozen glass |
@@ -110,27 +110,33 @@ The main thread never waits on a channel, except to tell the guard that the glas
 
 1. The display link's method posts an application event, and the event loop returns. Nothing is drawn inside the callback.
 2. Read the pointer, the key state and any waiting snapshot.
-3. `anatomy.step(dt)` and `anatomy.frame(...)` fill six reused arrays: links, dots, icon, words, plates and notes.
+3. `anatomy.step(dt)` and `anatomy.frame(...)` fill seven reused arrays: bones, veins, marks, icon, words, plates and notes.
 4. New strings are drawn into the atlas. Each label place has a cell of its own, so nothing is ever packed again.
 5. In one `CATransaction` with actions off: set the glass's position and scale, encode the frame into the next drawable, `commit`, wait until it is scheduled, `present`, commit the transaction.
 6. Every third frame, after the picture is on its way, look up the number of the window under the glass. A new number goes to the scout.
 
 `waitUntilScheduled` has no limit, so step 5 reads the buffer's `status` instead, for 25 ms at most. When another program fills the GPU a frame can take longer than that, and it is left out.
 
-The budget on this Mac is 16.7 ms. The app uses 0.34 ms at the median and 1.6 ms at the 99th percentile. Keep the 99th under 4 ms, which also fits 120 Hz.
+The budget on this Mac is 16.7 ms. The app uses 0.66 ms at the median and 1.6 ms at the 99th percentile. Keep the 99th under 4 ms, which also fits 120 Hz.
 
 No allocation storms: arrays have fixed capacity and are cleared, not rebuilt. Label strings are made when a value changes, not each frame. Core Foundation temporaries go in one autorelease pool per pass of the loop. Strings used as keys or modes are made once and retained.
 
 ## The glass
 
-`Overlay` owns one entry per display: the panel, a container layer 548 points wide, the backdrop layer 500 wide inside it, and a Metal layer on top. The container's position and scale are the only things that change from frame to frame.
+`Overlay` owns one entry per display: the panel, a container layer 640 points wide, two backdrop layers inside it, one for the film and one for the rim, and a Metal layer on top. The container's position and scale are the only things that change from frame to frame.
 
 - A display is touched when the glass's square crosses its frame. Touched displays draw. Others have their panel ordered out.
 - The display link comes from the panel under the pointer. When the pointer changes display, pause the old link and start the new one.
 - Rebuild the entries on `NSApplicationDidChangeScreenParametersNotification`. If the glass is open, shut it first.
 - Scale comes from the screen. The atlas belongs to a scale, so each distinct scale has its own.
 
-`Backdrop.new` returns an `Option`. It checks for `CABackdropLayer`, `CAFilter` and `CAMeshTransform` by name, and for each filter object. Any gap means the fallback film.
+`Renderer.paint` draws a frame in three passes. The first two add every vessel to a texture of densities, one for bones and one for veins, in half floats and with additive blending: `exp(0.6 * (radius - distance))`, and the same times radius, traffic and brightness. The third draws the glass: `fs_lens` takes the logarithm of a density, which is the depth below the surface of all vessels together, gets the slope from its neighbours, and lights it. Marks, icon, words, plates and notes follow in that pass. The two textures belong to the pane, and a clip or a picture has its own.
+
+The sideways sway of a vessel is worked out twice, in the shader and in `Curve.at`, because twigs start on it. Change both together.
+
+The film's backdrop is a square with round corners, blurred and dimmed. The rim's is a mesh of 120 by 5 quads that takes its view from up to 28 points further in and 8 further out. Before a panel is ordered out its layers are shrunk to nothing, see DECISIONS.md, entry 49.
+
+`backdrop()` returns an `Option`. It checks for `CABackdropLayer`, `CAFilter` and `CAMeshTransform` by name, and for each filter object. Any gap means the fallback film.
 
 ## Opening and shutting
 

@@ -29,10 +29,11 @@ If the clone is on an external disk, macOS asks about removable volumes when the
 | What | Number | How |
 |---|---|---|
 | Display intervals missed while the glass moves | 0 of 550 | `scripts/check-screen.sh orbit`: gaps between display link timestamps, over 1.5 periods counts as missed, 9 s, sampler and `nettop` running. The first interval after opening is left out, it can take 27 ms |
-| The same over five real apps | 0 of 908 | `scripts/check-tour.sh` |
-| The same with all CPU cores busy | 0 of 550 | Another program at 1,160 percent CPU |
-| The same while another app goes full screen | 0 of 526, and 1 of 525 in another run | `check-screen.sh full` |
-| Main thread time for a frame | 0.34 ms median, 1.6 ms at the 99th percentile | Same run. The budget at 60 Hz is 16.7 ms |
+| The same with a full tree | 0 of 549 | A real app with 96 processes, 114 files and 49 servers under the moving glass. 1.7 ms at the 99th percentile, the GPU 19 percent busy in one reading |
+| The same over five real apps, with the first look | 0 of 908 | `scripts/check-tour.sh`. Not repeated since the redesign |
+| The same with all CPU cores busy, with the first look | 0 of 550 | Another program at 1,160 percent CPU. Not repeated since the redesign |
+| The same while another app goes full screen | 2 of 521 | `check-screen.sh full` |
+| Main thread time for a frame | 0.66 ms median, 1.6 ms at the 99th percentile | Same run. The budget at 60 Hz is 16.7 ms |
 | Idle CPU | 0.01 percent of one core | `scripts/cpu-share.py` reads the process's CPU time from outside, 7 s, after start-up |
 | Wakeups of the main thread at rest | 0 in 15 s | Counted by the app |
 | Desktop after closing | identical | Captures before and after, every pixel compared |
@@ -70,14 +71,17 @@ The real app over test windows. The glass shows real data about the test app, `S
 
 | File | Shows |
 |---|---|
-| [evidence/app-glass.png](evidence/app-glass.png) | The glass over a document: four processes besides the app, four files, four servers. The best single picture |
-| [evidence/app-new-file.png](evidence/app-new-file.png) | The moment a file is opened: its node flashes white |
-| [evidence/app-card.png](evidence/app-card.png) | Frozen, with the card of a server |
-| [evidence/app-dark.png](evidence/app-dark.png) | Over a dark terminal window, an app with no connections |
+| [evidence/app-glass.png](evidence/app-glass.png) | The glass over a document: a tree out of the app's icon with four processes on top, four files on the left and four servers on the right. The best single picture |
+| [evidence/app-new-file.png](evidence/app-new-file.png) | The moment a file is opened: its branch and page flash white |
+| [evidence/app-new-vein.png](evidence/app-new-vein.png) | A moment later: a red branch grows toward a new server |
+| [evidence/app-card.png](evidence/app-card.png) | Frozen, with the card of a server and the two buttons |
+| [evidence/app-dark.png](evidence/app-dark.png) | Over a dark terminal window, an app with one helper, no files and no connections |
 | [evidence/app-open-and-close.png](evidence/app-open-and-close.png) | Opening, a new file and a new vein, and closing, frame by frame |
 | [evidence/app-clip-frame.png](evidence/app-clip-frame.png) | A frame of a saved clip |
 
-The older pictures in `evidence/` come from the prototypes and hold invented data. Do not present them as the app.
+The pictures `direction-*.png` are the three directions that were compared for the redesign, drawn from invented data. The older pictures in `evidence/` come from the prototypes and hold invented data too. Do not present any of them as the app.
+
+The README was written for the first look and has not been changed with the redesign. Its pictures are replaced under the same names, but the texts beside them still describe blue lines and `CPU 43%`, and the card in `app-card.png` is now `Google network`, 8.8.4.4. The size in points, where it is named, is 580 instead of 500.
 
 To make more: [DEMO.md](DEMO.md) explains the stage.
 

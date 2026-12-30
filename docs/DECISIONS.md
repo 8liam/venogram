@@ -32,15 +32,15 @@ Considered: fixed to the glass, fixed to the window. Fixed to the glass looks li
 
 ## 8. Two colours carry the meaning
 
-Considered: a colour per type of item, a colour per provider. Cold blue is what the app is: processes and files. Hot red is what leaves it: connections. A stranger can read that in a silent clip. Red here means blood, not danger, and nothing in the text says otherwise.
+Changed by entry 46. Considered: a colour per type of item, a colour per provider. Cold blue is what the app is: processes and files. Hot red is what leaves it: connections. A stranger can read that in a silent clip. Red here means blood, not danger, and nothing in the text says otherwise.
 
 ## 9. Files on the left, processes down the middle, servers on the right
 
-Considered: a radial tree, a force layout. A force layout moves when nothing happened. Fixed places give the same app the same picture, and left to right reads as a flow.
+Changed by entry 40: processes are on top, and all of it is one tree. Considered: a radial tree, a force layout. A force layout moves when nothing happened. Fixed places give the same app the same picture, and left to right reads as a flow.
 
 ## 10. One glass size, 500 points
 
-Considered: a size setting, scaling with the display. 500 points fits two 20 character columns and the tree. A setting would double the layout testing for little gain.
+Replaced by entry 45: 580 points. Considered: a size setting, scaling with the display. 500 points fits two 20 character columns and the tree. A setting would double the layout testing for little gain.
 
 ## 11. Strands count connections, pulses show bytes
 
@@ -56,11 +56,11 @@ Considered: reverse DNS as an option. It tells a resolver what the person's apps
 
 ## 14. Text is drawn by Core Text into one shared texture
 
-Considered: text layers over the glass. Text layers cannot sit under the rim light, bend, fade with the rest or appear in a clip.
+Considered: text layers over the glass. Text layers cannot sit under the rim light, fade with the rest or appear in a clip.
 
 ## 15. Instances go to Metal with `setVertexBytes`
 
-Considered: a ring of shared buffers. A frame has fewer than 150 instances of 64 bytes. Batches of 64 fit in the 4 KB limit, need no synchronisation and no raw pointers.
+Considered: a ring of shared buffers. A frame has fewer than 250 instances of 64 bytes. Batches of 64 fit in the 4 KB limit, need no synchronisation and no raw pointers.
 
 ## 16. Shader source is compiled at launch
 
@@ -108,7 +108,7 @@ Considered: starting it at the press. Every use of right Option for typing would
 
 ## 27. A sixth place for processes, and file or server names cut by width too
 
-Considered: five places and 20 characters only. Browsers and Electron apps have many helpers. Twenty wide letters can still cross the rim, so a label that does not fit is cut further. Files that several processes hold open are drawn once, and parts of the app's own bundle rank last.
+Changed by entry 45: five places. The rest holds. Considered: five places and 20 characters only. Browsers and Electron apps have many helpers. Twenty wide letters can still cross the rim, so a label that does not fit is cut further. Files that several processes hold open are drawn once, and parts of the app's own bundle rank last.
 
 ## 28. Short names in the glass, full names on the card
 
@@ -140,7 +140,7 @@ Considered: leaving Venogram in front. The app has no window of its own, so afte
 
 ## 35. The icon is drawn with a smaller glass
 
-Considered: the glass at its real 500 points. Lines of 1 point vanish at 32 pixels. The icon uses the same renderer with a glass of radius 108, so lines and nodes are thicker.
+Still so, with the tree of entry 40 on paper. Considered: the glass at its real 500 points. Lines of 1 point vanish at 32 pixels. The icon uses the same renderer with a glass of radius 108, so lines and nodes are thicker.
 
 ## 36. A stuck glass ends the app
 
@@ -157,3 +157,51 @@ Considered: playing the tones. The same calls run with every sample at zero, so 
 ## 39. The stage can be a small app of its own
 
 Considered: drawing invented data for the demo. With `live` the stage starts helpers, opens files and holds connections, so pictures and the demo show the real app reading real facts about a test app. `online` asks five public web servers for one small file a second, because only then do network names appear. Their addresses are the same worldwide, so a picture does not tell where it was taken. Nothing of this reaches the app that ships.
+
+## 40. The look is an angiogram: one tree out of the app's icon
+
+This replaces the blue negative film of the first version, which read as a dark effect with small text on it. Three directions were drawn as real pictures from the same invented data, each over a light document and a dark window, with much and with almost nothing to show. The pictures are [angiogram](evidence/direction-angiogram.png), [porcelain](evidence/direction-porcelain.png) and [fundus](evidence/direction-fundus.png).
+
+- Angiogram, chosen: black film lit from behind, bone-white and blood-red vessels growing upward out of the app's icon. It looks like the thing the app is named after, so a stranger reads "inside the body of this app" without a word. It has the strongest contrast over a white page, where most windows are. All growth goes one way, so labels sit beyond the tips and no vessel crosses one, and the growth itself tells the story in a silent clip.
+- Porcelain lost: a light disc with navy and crimson vessels around an icon in the middle. It reads as an infographic or an octopus, almost vanishes on a white page, and vessels leave in all directions, so they cross names.
+- Fundus lost: amber tissue like the back of an eye. It reads as an eyeball or a planet, red on orange is weak, and it fights with the colours of app icons.
+
+## 41. Two live views: a dim film and a clear bent rim
+
+Considered: one view with a strong bend and a negative, as before. The negative of a page competes with every label that lies on it. Now the film shows the window as a dim, soft shade, and only the polished rim shows it plain, sharp and bent. The rim alone is enough to say "glass over a live window", and labels stay readable over anything. The film is round by its corner radius and not by a mesh: at the joints of a mesh WindowServer leaves single bright pixels, which were invisible on the old look and glittered on black. Content is no longer bent at the rim, because none reaches it.
+
+## 42. Vessels melt into each other
+
+Considered: drawing each vessel as a line, as before. Each vessel is added to a texture of densities, and the glass then finds one surface in it and lights it. Trunks thicken by themselves where branches join, without any layout code for it. The cost is two textures as large as the glass. The numbers are in [FACTS.md](FACTS.md).
+
+## 43. All vessels start at the app, not at the process that owns them
+
+Considered: files and servers hanging from their helper process, and helpers from their parent, as before. With several owners the lines crossed each other and the names. The owner is still shown, on the card and by lighting its stem when an item is pointed at. Links between processes are no longer drawn: a card says whether the app started a process or macOS credits it to the app.
+
+## 44. Twigs stand for what has no place
+
+Considered: only the count at the foot. A browser with 200 files looked the same as an editor with six. One twig for one item keeps the rule that everything visible is true. There are at most 50 for files, 15 for processes and 20 for servers, and the foot line keeps the true numbers, because nobody counts twigs.
+
+## 45. Glass of 580 points, larger type, five places for each kind
+
+This replaces entries 10 and 27. Type of 12 points was too small for a clip that is watched on a phone. Names are 14 now and the app's name 22, which needs a larger glass and room between rows. Six rows would need smaller type, and the sixth process or file was rarely one that anybody looked for. The leash of entry 7 is 38 points instead of 58, because labels now reach nearer to the rim.
+
+## 46. Shape as well as colour
+
+This changes entry 8: bone and blood replace cold blue and hot red. Red against blue-white is not visible to everybody, so each kind also has its own side and its own mark: pages on the left, balls on top, ringed ports on the right.
+
+## 47. The tree fits what there is
+
+Considered: the same places with one item as with fifteen. An app with one helper left most of the glass black. With fewer than six items the icon is larger and nearer to the middle, and an app that shows nothing is a large icon with a sentence. A side without items says so.
+
+## 48. Frozen: paper cards in two pockets
+
+Considered: a dark card beside the item, as before. A dark card on black film is hard to see, and beside the item it covered neighbours. Cards and buttons are paper, the one bright area in the picture. A card always opens on the side away from its item and beside the trunk, so it hides neither the item nor the heart. The note about address ranges is shorter: `Amazon publishes this address range. Which service it is cannot be seen.`
+
+## 49. The glass is shrunk to nothing before its panel goes
+
+WindowServer kept a panel with the two live views on the display for a quarter of a second after it was ordered out, as a dot that stood still. `Overlay.hide` now shrinks the layers first. Frames of a recording end with the glass gone on time.
+
+## 50. The stage has an icon
+
+Considered: the blank icon that macOS gives a bundle without one. The heart is the largest thing in the glass, so in pictures of the test app it was a pale placeholder. `scripts/stage.sh` draws a plain document icon.

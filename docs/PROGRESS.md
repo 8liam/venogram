@@ -1,10 +1,30 @@
 # Progress
 
-- Phase: 3, build. Tasks 1 to 12 are done, see the results below
-- Next: the orchestrator's review, then the promo video from [DEMO.md](DEMO.md)
+- Phase: 3, build. Tasks 1 to 12 are done, see the results below. The look was redesigned after that, on the branch `redesign/ui`, see the next section
+- Next: review and merge of `redesign/ui`, then the README agent updates the texts beside the pictures (see [FACTS.md](FACTS.md)), then the promo video from [DEMO.md](DEMO.md)
 - Open problems: none known in the code. What could not be tested here is listed at the end of the results
 
-## Results
+## Redesign
+
+The glass is now an angiogram, described in [DESIGN.md](DESIGN.md). Why, and what lost, is in [DECISIONS.md](DECISIONS.md), entries 40 to 50. `vitals` and `model` are unchanged, and so are the shims: none.
+
+Measured on 2026-12-30 with the final build of the branch, on the machine described below.
+
+| Check | Result |
+|---|---|
+| `scripts/test.sh` | 44 of 44, `blood lint` on both entry files 0 findings |
+| `scripts/check-data.sh` | 11 of 11 |
+| `check-screen.sh orbit` | 0 of 550 intervals missed. Frame 0.66 ms at the median, 1.63 ms at the 99th percentile |
+| The same path over a real app with 96 processes, 114 files and 49 servers | 0 of 549. Frame 0.65 ms and 1.66 ms |
+| `idle`, `rest` | 0 wakeups in 15 s, 0.01 percent of one core. `nettop` is gone 6 s after a look |
+| `hold`, `freeze`, `clip`, `reduced`, `fallback`, `leave`, `welcome`, `menu`, `kill`, `stuck`, `life` | Pass. The desktop is the same afterwards, pixel for pixel |
+| `split`, `full` | 0 of 286, and 2 of 521 while another app goes full screen, which is the most the check allows |
+
+The median frame went from 0.34 to 0.66 ms, because vessels take two more passes. The 99th percentile is unchanged. Not repeated: `check-tour.sh`, the run with all CPU cores busy, and the build in a fresh clone.
+
+## Results of the first look
+
+These numbers are from before the redesign.
 
 Measured on 2026-12-30 on the machine described below. The last full pass ran every check below from one fresh clone. Every on-screen run used the bundle, copied to `/tmp` and started with `open`, while no other program filled the GPU.
 
