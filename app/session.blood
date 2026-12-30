@@ -67,7 +67,7 @@ pub fn Session.written(mut s: Session, mut g: Glass, frames: i64, r: Renderer) n
     if frames == 0 { show_failure(s.is_checking()); g.overlay.rebuild(r) } else if !s.is_checking() { reveal(path) }
 }
 
-/// Runs after every wake: what is due by the clock, and what a frozen glass has left to do.
+/// Runs after every wake: what is due by the clock, and what a pinned glass has left to do.
 pub fn Session.tend(mut s: Session, mut g: Glass, now: f64, r: Renderer, w: Wires) needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mtl, Os, Panel, Point, Post, Prefs, Rt, Win } {
     if s.welcome is .Some(at) {
         // A hold before that shows that the person knows how.

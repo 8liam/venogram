@@ -6,7 +6,6 @@ pub extern service Keys {
     @objc_class("NSWindow") fn c_window() -> Obj
     @objc("windowNumberAtPoint:belowWindowWithWindowNumber:") fn window_at(c: Obj, move p: Pt, below: i64) -> i64
     @objc("addGlobalMonitorForEventsMatchingMask:handler:") fn monitor(c: Obj, mask: u64, b: objc.ObjcBlock<fn(u64) -> ()>) -> Option<Obj>
-    @objc("removeMonitor:") fn end_monitor(c: Obj, m: Obj)
     @objc_block("repeatable") fn handler(f: (u64) -> ()) -> objc.ObjcBlock<fn(u64) -> ()>
     fn flags(state: i32) -> u64 = "CGEventSourceFlagsState"
     fn counter(state: i32, ty: u32) -> u32 = "CGEventSourceCounterForEventType"
@@ -31,9 +30,8 @@ pub fn HoldKey.down(k: HoldKey) -> bool needs { Keys } { Keys.flags(SESSION) & k
 /// Counts keys typed since the Mac started. It tells that a key was typed, not which.
 pub fn typed() -> u32 needs { Keys } { Keys.counter(SESSION, KEY_DOWN) }
 
-/// `NSEventMaskFlagsChanged`, and left and right mouse down.
+/// `NSEventMaskFlagsChanged`.
 const MASK_FLAGS: u64 = 1 << 12
-const MASK_CLICKS: u64 = 1 << 1 | 1 << 3
 
 /// Wakes the event loop when a modifier key changes in any app. The loop then reads the key state itself.
 pub fn watch_keys() -> bool needs { Keys, Os, Post, objc.BlockRuntime, objc.BlockSys } {
@@ -43,16 +41,6 @@ pub fn watch_keys() -> bool needs { Keys, Os, Post, objc.BlockRuntime, objc.Bloc
     objc.block_release(move b)
     ok
 }
-/// Wakes the event loop for clicks in other apps, until `end_watch`.
-pub fn watch_clicks() -> Option<Obj> needs { Keys, Os, Post, Rt, objc.BlockRuntime, objc.BlockSys } {
-    let b = Keys.handler() { _event => wake(.Click) }
-    let m = Keys.monitor(Post.c_event(), MASK_CLICKS, b)
-    objc.block_release(move b)
-    if m is .Some(o) { let _ = Rt.retain(o) }
-    m
-}
-pub fn end_watch(m: Obj) needs { Keys, Post, Rt } { Keys.end_monitor(Post.c_event(), m); Rt.release(m) }
-
 pub fn reduced_motion() -> bool needs { Desk } { Desk.reduce_motion(Desk.workspace(Desk.c_workspace())) }
 
 /// Number of the window below panel `own` at `p`, in AppKit screen points, or 0. This one is quick.

@@ -1,4 +1,4 @@
-/// The frozen glass: it stays where a click left it, and the pointer reads it. See DESIGN.md, Freezing.
+/// The pinned glass: it stays where a click left it, and the pointer reads it. See DESIGN.md, Pinning.
 namespace venogram
 
 /// `NSEventType` values.
@@ -18,30 +18,22 @@ pub extern service Mouse {
     @objc("hasPreciseScrollingDeltas") fn is_precise(e: Obj) -> bool
 }
 
-/// The pointer is on the heart when a click freezes the glass. No card shows before it has moved this far.
+/// The pointer is on the heart when a click pins the glass. No card shows before it has moved this far.
 const FIRST_MOVE: f64 = 4.0
 
-/// What a frozen glass remembers about the pointer. `still` until it has moved.
-@derive(Copy) pub struct Hand { still: bool, pressed: Option<anatomy.Button>, scroll: f64, turned: f64, watch: Option<Obj> }
-pub fn Hand.new() -> Hand { Hand { still: true, pressed: .None, scroll: 0.0, turned: 0.0, watch: .None } }
+/// What a pinned glass remembers about the pointer. `still` until it has moved.
+@derive(Copy) pub struct Hand { still: bool, pressed: Option<anatomy.Button>, scroll: f64, turned: f64 }
+pub fn Hand.new() -> Hand { Hand { still: true, pressed: .None, scroll: 0.0, turned: 0.0 } }
 
-/// Holds the glass and its data still. There must be something to hold.
-fn Glass.freeze(mut g: Glass, w: Wires) needs { Keys, Os, Point, Post, Rt, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
+/// Leaves the glass where it is. It goes on showing the app while the person works in it. There must be something to show.
+fn Glass.pin(mut g: Glass) needs { Point } {
     let .Open { since, .. } = g.state else { return }
     if !g.anatomy.has_data() { return }
-    g.stats.freezes += 1
-    let _ = w.orders.try_send(.Rest)
-    let clock = try { std.time.format_civil(std.time.local(std.sys.Clock.wall())?, "%H:%M:%S") } catch { std.sys.IoError { .. } => "" }
-    g.anatomy.freeze(clock)
+    g.stats.pins += 1
+    g.anatomy.pin()
     g.cursor.hide(false)
-    g.hand = Hand { watch: watch_clicks(), ..Hand.new() }
-    g.state = .Frozen { since, armed: false }
-}
-
-/// Lets go of the pointer.
-fn Glass.unhand(mut g: Glass) needs { Keys, Post, Rt } {
-    if g.hand.watch is .Some(m) { end_watch(m) }
     g.hand = Hand.new()
+    g.state = .Pinned { since, armed: false }
 }
 
 /// Where the pointer is, from the centre of the glass, or nothing when it is outside.
@@ -64,12 +56,12 @@ fn Glass.hover(mut g: Glass) needs { Kit, Post, Win } {
 }
 
 /// Handles an event for the panels. False when it belongs to another window.
-pub fn Glass.take_event(mut g: Glass, e: Obj, w: Wires) -> bool needs { Audio, Keys, Kit, Mouse, Os, Point, Post, Rt, objc.BlockRuntime, objc.BlockSys, std.sys.Clock } {
+pub fn Glass.take_event(mut g: Glass, e: Obj) -> bool needs { Audio, Kit, Mouse, Os, Point, Post } {
     let kind = Kit.event_type(e)
     if kind != LEFT_DOWN && kind != LEFT_UP && kind != RIGHT_DOWN && kind != SCROLL { return false }
     if !g.overlay.owns(Mouse.window(e)) { return false }
-    if g.state is .Open { cause: .Key, .. } { if kind == LEFT_DOWN { g.freeze(w) }; return true }
-    if !(g.state is .Frozen { .. }) { return true }
+    if g.state is .Open { cause: .Key, .. } { if kind == LEFT_DOWN { g.pin() }; return true }
+    if !(g.state is .Pinned { .. }) { return true }
     let under: Option<anatomy.Button> = match g.pointer() { .Some(p) => anatomy.button_under(p.x, p.y), .None => .None }
     match kind {
         LEFT_DOWN => g.hand.pressed = under,
@@ -94,6 +86,3 @@ fn Glass.scroll(mut g: Glass, e: Obj) needs { Kit, Mouse, Os, Post } {
     g.hand.scroll = 0.0
     g.hand.turned = now
 }
-
-/// A click landed outside our panels.
-pub fn Glass.click_outside(mut g: Glass) needs { Audio, Keys, Os, Post, Rt } { if g.state is .Frozen { .. } { g.close(Os.now(), .Here) } }

@@ -36,7 +36,7 @@ const ACCESSORY: i64 = 1
 const MOST_STOPS: u64 = 8
 
 /// Handles events until the time is up or the person quits. Returns the report for the log.
-fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mouse, Mtl, Os, Panel, Point, Post, Prefs, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.Unsafe, std.sys.Clock } {
+fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, start: f64, w: Wires) -> str needs { Audio, Back, Bar, Base, Ct, Desk, Keys, Kit, Mouse, Mtl, Os, Panel, Point, Post, Prefs, Rt, Win, objc.BlockRuntime, objc.BlockSys, std.Unsafe } {
     let .Some(target) = make_target() else { return "no target\n" }
     let mode = kept(RUN_LOOP_MODE)
     let past = Kit.past(Kit.c_date())
@@ -78,10 +78,9 @@ fn run(opts: Options, resources: str, table: str, renderer: Renderer, app: Obj, 
                 .Some(.Tick) => due = true,
                 .Some(.Keys) => (),
                 .Some(.Screens) => { g.shut(w); g.overlay.rebuild(renderer) },
-                .Some(.Click) => g.click_outside(),
                 .Some(.Clip(frames)) => { s.written(mut g, frames, renderer); if opts.mode == Mode.Clip { end = now } },
                 .Some(.Pick(tag)) => if pick_of(tag) is .Some(p) { s.pick(p, mut g, renderer, w) },
-                .None => if !g.take_event(ev, w) {
+                .None => if !g.take_event(ev) {
                     // An open menu keeps this call busy for as long as the person reads it.
                     g.rest(w)
                     Kit.send_event(app, ev)

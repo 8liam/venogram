@@ -140,8 +140,6 @@ pub fn cpu_seconds() -> f64 needs { Rt } {
     Pick(i64),
     /// Displays were added, removed or changed.
     Screens,
-    /// A click landed outside our panels.
-    Click,
     /// A clip is written. 1 means that it worked.
     Clip(i64),
 }
@@ -151,7 +149,7 @@ const OUR_SUBTYPE: i16 = 7
 
 /// Posts an application event so the blocking event wait returns. Callbacks do nothing else.
 pub fn wake(w: Wake) needs { Os, Post } {
-    let (what, detail): (i64, i64) = match w { .Tick => (1, 0), .Keys => (2, 0), .Pick(t) => (3, t), .Screens => (4, 0), .Click => (5, 0), .Clip(ok) => (6, ok) }
+    let (what, detail): (i64, i64) = match w { .Tick => (1, 0), .Keys => (2, 0), .Pick(t) => (3, t), .Screens => (4, 0), .Clip(ok) => (5, ok) }
     if Post.other_event(Post.c_event(), DEFINED_BY_APP, move Pt { x: 0.0, y: 0.0 }, 0, Os.now(), 0, .None, OUR_SUBTYPE, what, detail) is .Some(e) {
         Post.post_event(Post.shared_app(Post.c_app()), e, true)
     }
@@ -159,7 +157,7 @@ pub fn wake(w: Wake) needs { Os, Post } {
 /// What a posted event says, or nothing for an event of AppKit's own.
 pub fn wake_of(e: Obj) -> Option<Wake> needs { Kit } {
     if Kit.event_type(e) != DEFINED_BY_APP || Kit.event_subtype(e) != OUR_SUBTYPE { return .None }
-    match Kit.event_data1(e) { 1 => .Some(.Tick), 2 => .Some(.Keys), 3 => .Some(.Pick(Kit.event_data2(e))), 4 => .Some(.Screens), 5 => .Some(.Click), 6 => .Some(.Clip(Kit.event_data2(e))), _ => .None }
+    match Kit.event_data1(e) { 1 => .Some(.Tick), 2 => .Some(.Keys), 3 => .Some(.Pick(Kit.event_data2(e))), 4 => .Some(.Screens), 5 => .Some(.Clip(Kit.event_data2(e))), _ => .None }
 }
 
 @c_fn("venogram_tick")

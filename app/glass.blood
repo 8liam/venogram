@@ -44,8 +44,8 @@ enum State {
     Spent,
     Waiting { since: f64, typed: u32, over: anatomy.Subject },
     Open { since: f64, cause: Cause },
-    /// A click holds it. `armed` once the key has been let go, because the next press closes it.
-    Frozen { since: f64, armed: bool },
+    /// A click pinned it. `armed` once the key has been let go, because the next press closes it.
+    Pinned { since: f64, armed: bool },
     Closing { since: f64, opened: f64, to: Way },
 }
 /// Where the glass is while it shrinks.
@@ -80,7 +80,7 @@ pub fn Glass.new(renderer: Renderer, move overlay: Overlay, move sounds: Sounds,
 
 pub fn Glass.is_shut(g: Glass) -> bool { g.state is .Shut || g.state is .Spent }
 /// Whether frames are being drawn.
-pub fn Glass.is_showing(g: Glass) -> bool { g.state is .Open { .. } || g.state is .Frozen { .. } || g.state is .Closing { .. } }
+pub fn Glass.is_showing(g: Glass) -> bool { g.state is .Open { .. } || g.state is .Pinned { .. } || g.state is .Closing { .. } }
 
 /// How long the event loop may sleep, in seconds. Nothing means until something happens.
 pub fn Glass.patience(g: Glass, now: f64) -> Option<f64> {
@@ -139,7 +139,7 @@ pub fn Glass.advance(mut g: Glass, now: f64, w: Wires) needs { Audio, Base, Ct, 
                 .Welcome(until) => if g.key.alone() { g.take_over() } else if now >= until { g.close(now, .Toward { from: g.place, to: g.home }) },
             }
         },
-        .Frozen { since, armed } => if !g.key.down() { g.state = .Frozen { since, armed: true } } else if armed && g.key.alone() { g.close(now, .Here) },
+        .Pinned { since, armed } => if !g.key.down() { g.state = .Pinned { since, armed: true } } else if armed && g.key.alone() { g.close(now, .Here) },
         .Closing { since, to, .. } => if now - since >= to.time() { g.shut(w) },
     }
 }
@@ -184,18 +184,18 @@ fn Glass.take_over(mut g: Glass) needs { Point, Win } {
 /// The pointer and its clicks belong to the glass.
 fn Glass.grab(mut g: Glass) needs { Point, Win } { g.overlay.catch_mouse(true); g.cursor.hide(true) }
 
-fn Glass.close(mut g: Glass, now: f64, to: Way) needs { Audio, Keys, Os, Post, Rt } {
-    let since = match g.state { .Open { since, .. } => since, .Frozen { since, .. } => since, _ => return }
-    g.unhand()
+fn Glass.close(mut g: Glass, now: f64, to: Way) needs { Audio, Os } {
+    let since = match g.state { .Open { since, .. } => since, .Pinned { since, .. } => since, _ => return }
+    g.hand = Hand.new()
     g.anatomy.close()
     g.sounds.play(.Close)
     g.state = .Closing { since: now, opened: since, to }
 }
 
 /// Takes the glass away at once and lets the sampler rest.
-pub fn Glass.shut(mut g: Glass, w: Wires) needs { Keys, Point, Post, Rt, Win } {
+pub fn Glass.shut(mut g: Glass, w: Wires) needs { Keys, Point, Win } {
     if !g.is_showing() { return }
-    g.unhand()
+    g.hand = Hand.new()
     g.overlay.hide()
     g.rest(w)
     g.cursor.hide(false)
@@ -205,7 +205,7 @@ pub fn Glass.shut(mut g: Glass, w: Wires) needs { Keys, Point, Post, Rt, Win } {
 
 /// Where the glass wants to be, `t` seconds after it opened.
 fn Glass.goal(g: Glass, t: f64) -> Pt needs { Kit, Post } {
-    if g.state is .Frozen { .. } || g.state is .Closing { to: .Here, .. } { return g.place }
+    if g.state is .Pinned { .. } || g.state is .Closing { to: .Here, .. } { return g.place }
     // The welcome has a line at its foot, so all of it must be on the display.
     if g.state is .Open { cause: .Welcome(_), .. } { return g.overlay.keep_inside(Kit.mouse(Post.c_event()), anatomy.RADIUS) }
     if g.state is .Closing { since, opened, to: .Toward { from, to } } {
@@ -231,7 +231,7 @@ fn Glass.size(g: Glass, now: f64) -> f64 {
     if g.reduced { return 1.0 }
     match g.state {
         .Open { since, .. } => anatomy.opening(now - since + HEAD_START),
-        .Frozen { since, .. } => anatomy.opening(now - since + HEAD_START),
+        .Pinned { since, .. } => anatomy.opening(now - since + HEAD_START),
         .Closing { since, opened, to } => { let s = anatomy.clamp01((now - since) / to.time()); anatomy.opening(now - opened + HEAD_START) * (1.0 - s * s * s) },
         _ => 0.0,
     }
@@ -271,6 +271,10 @@ fn Glass.follow(mut g: Glass, now: f64, w: Wires) needs { Keys, Os, Rt } {
 /// Sounds for what has arrived since the last frame.
 fn Glass.listen(mut g: Glass) needs { Audio, Os } {
     let (files, servers) = (g.anatomy.new_files, g.anatomy.new_servers)
+    if g.state is .Pinned { .. } {
+        g.stats.pinned_files += std.num.max(files, g.heard.0) - g.heard.0
+        g.stats.pinned_servers += std.num.max(servers, g.heard.1) - g.heard.1
+    }
     if files > g.heard.0 { g.sounds.play(.File) }
     if servers > g.heard.1 { g.sounds.play(.Vein) }
     g.heard = (files, servers)
@@ -287,9 +291,9 @@ pub fn Glass.rest(mut g: Glass, w: Wires) {
 /// Draws one frame.
 pub fn Glass.draw(mut g: Glass, w: Wires) needs { Audio, Base, Ct, Keys, Kit, Mtl, Os, Post, Rt, Win } {
     let now = Os.now()
-    let opened = match g.state { .Open { since, .. } => since, .Frozen { since, .. } => since, .Closing { opened, .. } => opened, _ => return }
-    // The recording ends where the glass freezes or closes.
-    let filming = g.state is .Open { .. }
+    let opened = match g.state { .Open { since, .. } => since, .Pinned { since, .. } => since, .Closing { opened, .. } => opened, _ => return }
+    // The recording ends where the glass closes. It never shows the buttons of a pinned one.
+    let filming = !(g.state is .Closing { .. })
     if now - (g.pulsed ?? 0.0) >= PULSE_EVERY { g.pulsed = .Some(now); let _ = w.pulses.try_send(.Alive) }
     while w.snapshots.try_recv() is .Ok(s) { if filming { g.reel.take(s) }; g.anatomy.take(move s) }
     let times = g.overlay.times()
@@ -299,7 +303,7 @@ pub fn Glass.draw(mut g: Glass, w: Wires) needs { Audio, Base, Ct, Keys, Kit, Mt
     g.last = tick
     g.place = g.goal(now - opened)
     if g.path is .Tour(_) { g.count_stop(now - opened) }
-    if g.state is .Frozen { .. } { g.hover() }
+    if g.state is .Pinned { .. } { g.hover() }
     let dt = std.num.clamp(gap, 0.0, LONGEST_STEP)
     if filming { g.reel.step(dt, g.place.x, g.place.y) }
     g.anatomy.step(dt, g.place.x, g.place.y)

@@ -5,7 +5,7 @@
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); run=/tmp/venogram-run; shots=${SHOTS:-/tmp/venogram-shots}
 app="$run/Venogram.app"; press=/tmp/venogram-stage/press; bad=0; pid=; stage=; mute=--quiet; synthetic=
-all="orbit full reduced idle rest fallback split hold kill stuck leave life freeze clip menu welcome"
+all="orbit full reduced idle rest fallback split hold kill stuck leave life pin clip menu welcome"
 [ $# -gt 0 ] || { echo "checks: $all"; exit 0; }
 mkdir -p "$run" "$shots"; "$root/scripts/stage.sh"
 # The app runs from /tmp, because one on an external disk makes macOS ask about removable volumes.
@@ -89,14 +89,15 @@ life)
     say "life contact sheet" "$("$root/scripts/contact-sheet.py" "$shots/life.mov" "$shots/life.png" | cut -d' ' -f1)" "(see $shots/life.png)"
     say "life sounds" "$(is "$(get loaded) == 4 && $(get played_open) == 1 && $(get played_close) == 1 && $(get played_vein) == 1 && $(get played_file) >= 1")" "(open $(get played_open), close $(get played_close), vein $(get played_vein), file $(get played_file))"
     say "life sound call" "$(is "$(get sound_call_ms_max) < 1")" "($(get sound_call_ms_max) ms at most)" ;;
-freeze)
-    # Four frozen looks at a process: closed with the cross, a click outside, the hold key, and by saving a clip. The glass is centred at 500,660.
-    rm -rf "$run/saves"; mkdir "$run/saves"; synthetic 0.3; stage 26; start --seconds 23 --folder "$run/saves" --pid $synthetic; sleep 0.6
-    "$press" move=500,660 down wait=1200 click up wait=700 shot="$shots/frozen.png" move=388,652 wait=400 shot="$shots/card-file.png" move=612,652 wait=400 shot="$shots/card-server.png" move=500,796 wait=400 shot="$shots/card-process.png" move=636,810 wait=300 shot="$shots/button.png" click wait=600 \
-        move=500,660 down wait=900 click up wait=300 move=900,660 wait=100 click wait=500 move=500,660 down wait=900 click up wait=400 down wait=300 up wait=400 move=500,660 down wait=900 click up wait=300 move=364,810 wait=200 click wait=200 >/dev/null; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish freeze; grants freeze
-    say "freeze closes with the cross, a click outside and the key" "$(is "$(get opens) == 4 && $(get freezes) == 4")" "(opened $(get opens), frozen $(get freezes))"
-    say "freeze leaves only the click outside to the stage" "$([ "$clicks" = 900,420 ] && echo ok || echo no)" "($clicks)"
-    say "freeze saves a clip from its button" "$([ -s "$run/saves/Venogram clip.mp4" ] && echo ok || echo no)" "($(get clip_frames) frames)" ;;
+pin)
+    # Three pinned looks at a process. The first stays live: it is left alone while a file and a connection open, a key is typed and a click lands outside. They close with the cross, the key and by saving a clip. The glass is centred at 500,660.
+    rm -rf "$run/saves"; mkdir "$run/saves"; synthetic 0.3; stage 27; start --seconds 24 --folder "$run/saves" --pid $synthetic; sleep 0.6
+    "$press" move=500,660 down wait=1200 click up wait=500 shot="$shots/pinned.png" move=900,660 wait=100 click other wait=2600 shot="$shots/pinned-later.png" move=388,652 wait=400 shot="$shots/card-file.png" move=612,652 wait=400 shot="$shots/card-server.png" move=500,796 wait=400 shot="$shots/card-process.png" move=636,810 wait=300 shot="$shots/button.png" click wait=600 \
+        move=500,660 down wait=900 click up wait=400 down wait=300 up wait=400 move=500,660 down wait=900 click up wait=900 move=364,810 wait=200 click wait=200 >/dev/null & hand=$!; sleep 4.2; echo more >&3; wait $hand; clicks=$(cat /tmp/venogram-stage/clicks.txt); finish pin; grants pin
+    say "pin closes with the cross, the key and the clip button only" "$(is "$(get opens) == 3 && $(get pins) == 3")" "(opened $(get opens), pinned $(get pins))"
+    say "pin leaves the click outside to the stage" "$([ "$clicks" = 900,420 ] && echo ok || echo no)" "($clicks)"
+    say "pin shows what arrives" "$(is "$(get pinned_files) >= 1 && $(get pinned_servers) >= 1")" "($(get pinned_files) files, $(get pinned_servers) servers while pinned)"
+    say "pin saves a clip from its button" "$([ -s "$run/saves/Venogram clip.mp4" ] && echo ok || echo no)" "($(get clip_frames) frames)" ;;
 clip)
     # The last look at a process that opens a file and a connection meanwhile, written as a video while the glass is shut.
     rm -f "$run/clip.mp4"; synthetic 0.3; stage 6; start --clip "$run/clip.mp4" --seconds 4 --pid $synthetic; sleep 2; echo more >&3; finish clip; grants clip

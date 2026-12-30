@@ -49,7 +49,7 @@ pub fn look(path: str, what: Subject, seconds: f64, px: u64, over: bool) -> bool
         a.step(1.0 / 60.0, 0.0, 0.0)
         t += 1.0 / 60.0
         if t > 1.2 && !added && what == Subject.Much { added = true; a.take(snapshot(what, true)) }
-        if t > 1.2 && at is .Some((x, y)) { a.freeze("14:02:07"); a.point(x, y) }
+        if t > 1.2 && at is .Some((x, y)) { a.pin(); a.point(x, y) }
     }
     let s = venogram.Scene { frame: anatomy.Frame.new(), icon: .Some(venogram.icon_of(r.dev, ICON_PID)), t: a.beatclock, wave: 1.0 }
     a.frame(mut s.frame)

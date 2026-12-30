@@ -37,6 +37,10 @@ const STRAND: (f64, f64) = (4.0, 1.7)
 const TWIG: (f64, f64) = (1.9, 0.5)
 const PAGE_SIZE: f64 = 7.0
 const PORT_SIZE: f64 = 7.0
+/// Brightness and thickness of a vein at rest and at its busiest, and how much its port grows. A vein that wakes up is seen from the corner of the eye.
+const VEIN_LIGHT: (f64, f64) = (0.60, 1.30)
+const VEIN_GIRTH: (f64, f64) = (0.80, 1.75)
+const PORT_GROWS: f64 = 0.55
 
 /// Half the width of the film at the height of a label whose farthest edge is `y` from the centre.
 fn half_width(y: f64) -> f64 { let r = FILM_RADIUS - MARGIN; std.f64.sqrt(std.num.max(0.0, r * r - y * y)) }
@@ -87,7 +91,7 @@ pub fn Anatomy.frame(a: Anatomy, mut f: Frame) {
         word(mut f.words, L_MIDDLE, 0.0, 0.0, 0.0, -11.0, 0.5, SNOW, fade(a.now, 0.10, 0.16) * p.keep)
     }
     if !a.labels[L_FOOT].text.is_empty() { word(mut f.words, L_FOOT, 0.0, 0.0, 0.0, FOOT_Y, 0.5, ASH, fade(a.now, 0.30, 0.20) * p.keep) }
-    a.draw_frozen(mut f, p.keep)
+    a.draw_pinned(mut f, p.keep)
 }
 
 /// 1 for what belongs to the item under the pointer, less for the rest.
@@ -188,11 +192,11 @@ fn Anatomy.draw_procs(a: Anatomy, mut f: Frame, p: Pose) {
         let (x, y) = a.proc_at(p, i)
         let k = a.stem(p, i)
         let seed = i.to_f64() * 0.21
-        vessel(mut f.bones, k, STEM, q.link * p.reach, lit * p.vivid * (if a.reduced { q.node } else { 1.0 }), std.num.min(1.0, n.cpu) * 0.7, 0.0, seed)
+        vessel(mut f.bones, k, STEM, q.link * p.reach, lit * p.vivid * (if a.reduced { q.node } else { 1.0 }) * (1.0 + 0.25 * n.awake), std.num.min(1.0, n.cpu) * 0.7, 0.8 * n.awake, seed)
         twigs(mut f.bones, k, i - 1, a.twigs[0] * p.reach, q.link * p.reach, a.lit_rest() * p.vivid, seed, a.wander)
         let b = beat(n.beat) * beat_strength(n.cpu)
         let ring = if n.cpu > 0.05 && !a.reduced { std.num.max(0.001, n.beat - std.f64.floor(n.beat)) } else { 0.0 }
-        mark(mut f.marks, .Cell, x, y, n.r * q.node * (if a.reduced { 1.0 } else { p.keep * (1.0 + 0.16 * b) }), BONE, clamp01(q.node) * p.keep * lit, 0.10 + b, ring)
+        mark(mut f.marks, .Cell, x, y, n.r * q.node * (if a.reduced { 1.0 } else { p.keep * (1.0 + 0.16 * b) }), BONE, clamp01(q.node) * p.keep * lit, 0.10 + b + 0.8 * n.awake, ring)
         let two = !a.labels[L_PROC_LOWER + i - 1].text.is_empty()
         word(mut f.words, L_PROC + i - 1, x + PROC_ASIDE[i - 1], y, 0.0, n.r + NAME_ABOVE + if two { NAME_STEP } else { 0.0 }, 0.5, SNOW, q.text * p.keep * lit)
         if two { word(mut f.words, L_PROC_LOWER + i - 1, x + PROC_ASIDE[i - 1], y, 0.0, n.r + NAME_ABOVE, 0.5, SNOW, q.text * p.keep * lit) }
@@ -214,16 +218,19 @@ fn Anatomy.draw_servers(a: Anatomy, mut f: Frame, p: Pose) {
         let flash = if q.age > 0.0 { std.f64.exp(-q.age * 2.2) } else { 0.0 }
         // One strand for each connection. They leave the trunk together, spread, and meet again at the port.
         let strands = std.num.max(1, v.strands)
+        let light = mix(VEIN_LIGHT.0, VEIN_LIGHT.1, v.awake)
+        let girth = if a.reduced { 1.0 } else { mix(VEIN_GIRTH.0, VEIN_GIRTH.1, v.awake) }
         for s in 0..strands {
             let j = s.to_f64() - (strands - 1).to_f64() * 0.5
             let c = Curve { bx: k.bx + j * 3.0, cx: k.cx - j * 8.0, cy: k.cy + j * 7.0, ..k }
-            vessel(mut f.veins, c, if s == 0 { VEIN } else { STRAND }, front, lit * p.vivid * (if a.reduced && here { q.node } else { 1.0 }) * (1.0 + flash), v.sent, v.got, seed + s.to_f64() * 0.41)
+            let wide = if s == 0 { VEIN } else { STRAND }
+            vessel(mut f.veins, c, (wide.0 * girth, wide.1 * girth), front, lit * light * p.vivid * (if a.reduced && here { q.node } else { 1.0 }) * (1.0 + flash), v.sent, v.got, seed + s.to_f64() * 0.41)
         }
         twigs(mut f.veins, k, i, hidden, front, a.lit_rest() * p.vivid, seed, a.wander)
         if !here { continue }
-        let busy = 0.35 * (v.sent + v.got) * (0.6 + 0.4 * std.f64.sin(a.beatclock * 5.0 + i.to_f64()))
+        let busy = 0.9 * v.awake * (0.7 + 0.3 * std.f64.sin(a.beatclock * 5.0 + i.to_f64()))
         let ring = if q.age > 0.0 && q.age < 0.7 { q.age / 0.7 } else { 0.0 }
-        mark(mut f.marks, .Port, x + MARK_GAP, y, PORT_SIZE * q.node * (1.0 + 0.2 * flash), BLOOD, clamp01(q.node) * p.keep * lit, 0.15 + 1.2 * flash + busy, ring)
+        mark(mut f.marks, .Port, x + MARK_GAP, y, PORT_SIZE * q.node * (1.0 + 0.2 * flash + if a.reduced { 0.0 } else { PORT_GROWS * v.awake }), BLOOD, clamp01(q.node) * p.keep * lit, 0.15 + 1.2 * flash + busy, ring)
         word(mut f.words, L_SERVER + i, x, y, LABEL_GAP, NAME_LOW, 0.0, SNOW, q.text * p.keep * lit)
         word(mut f.words, L_DETAIL + i, x, y, LABEL_GAP, DETAIL_LOW, 0.0, ROSE, q.text * p.keep * lit)
     }

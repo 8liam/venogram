@@ -234,12 +234,12 @@ test "system text and the side message fit" {
     assert clashes(a, f.words) == ""
 }
 
-test "a frozen glass shows a card inside the rim for every item" {
+test "a pinned glass shows a card inside the rim for every item" {
     let a = opened("Sample")
     a.take(crowded())
     run(mut a, 1.5)
-    a.freeze("14:02:07")
-    assert a.labels[L_FOOT].text == "Frozen 14:02:07"
+    a.pin()
+    assert a.labels[L_FOOT].text == SAY_PINNED
     let f = Frame.new()
     for i in 0..SPOTS {
         let s = spot_number(i)
@@ -271,11 +271,11 @@ test "a frozen glass shows a card inside the rim for every item" {
     assert f.notes.len() == 2 && clashes(a, f.words) == ""
 }
 
-test "scrolling a frozen glass turns the page on one side" {
+test "scrolling a pinned glass turns the page on one side" {
     let a = opened("Sample")
     a.take(sample(0.0, 2, 9, 7))
     run(mut a, 1.0)
-    a.freeze("14:02:07")
+    a.pin()
     a.page(-50.0, true)
     run(mut a, 0.5)
     assert file_ids(a) == [106, 107, 108, 109, 0]
@@ -286,7 +286,97 @@ test "scrolling a frozen glass turns the page on one side" {
     a.page(-50.0, true)
     run(mut a, 0.5)
     assert file_ids(a) == [101, 102, 103, 104, 105]
-    assert a.new_files == 0
+    // Outside the glass the first page comes back, because that is where news arrives.
+    a.point(400.0, 0.0)
+    run(mut a, 0.5)
+    assert server_ids(a) == [1, 2, 3, 4, 5]
+    assert a.new_files == 0 && a.new_servers == 0
+}
+
+test "a pinned glass stays live, and holds its places while it is read" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 2, 2, 2))
+    run(mut a, 1.0)
+    a.pin()
+    a.take(sample(1.0, 2, 2, 3))
+    run(mut a, 1.0)
+    assert server_ids(a) == [1, 2, 3, 0, 0] && a.new_servers == 1
+    // The pointer rests on the first server: nothing moves, and its numbers go on.
+    let (x, y) = a.spot_at(.Server(0))
+    a.point(x, y)
+    run(mut a, 0.3)
+    let s = sample(2.0, 2, 2, 5)
+    s.servers[0].got = 2_000_000.0
+    s.servers[0].sent = 0.0
+    a.take(s.clone())
+    run(mut a, 0.3)
+    assert server_ids(a) == [1, 2, 3, 0, 0]
+    assert a.labels[L_DETAIL].text.contains("2.0 MB/s")
+    assert a.labels[L_CARD + 4].text == "In 2.0 MB/s, out idle"
+    // It moves on, and what has arrived shows.
+    a.point(0.0, 60.0)
+    run(mut a, 0.3)
+    a.take(move s)
+    run(mut a, 0.5)
+    assert server_ids(a) == [1, 2, 3, 4, 5]
+}
+
+test "an app that quits under a pinned glass stays readable" {
+    let a = opened("Sample")
+    a.take(sample(0.0, 2, 2, 2))
+    a.pin()
+    let s = sample(1.0, 0, 0, 0)
+    s.notes.push(model.Note.Gone)
+    a.take(move s)
+    run(mut a, 3.0)
+    assert a.pid() == 7 && a.labels[L_STATS].text == "This app has quit"
+}
+
+test "a process that uses the network comes before busy ones and stays between answers" {
+    let a = opened("Sample")
+    let entered: f64 = 0.0
+    // Process 9 has a connection and no CPU. It talks from 2.0 to 3.0, like a chat in a terminal.
+    for k in 0..40 {
+        let t = k.to_f64() * 0.25
+        let s = sample(t, 9, 0, 0)
+        s.procs[8].cpu = 0.0
+        s.servers.push(server(1, 9, if t >= 2.0 && t < 3.0 { 4000.0 } else { 0.0 }))
+        a.take(move s)
+        if entered == 0.0 && proc_ids(a).contains(9) { entered = t }
+        run(mut a, 0.25)
+        if t >= 3.0 { assert proc_ids(a).contains(9) }
+    }
+    assert entered >= 2.0 && entered <= 2.75
+}
+
+test "a login shell without anything to do comes last" {
+    let a = opened("Sample")
+    let s = sample(0.0, 8, 0, 0)
+    for i in 1..8 { s.procs[i].cpu = 0.0; s.procs[i].memory = 200_000_000 }
+    s.procs[7].memory = 1_000_000
+    s.servers.push(server(1, 8, 0.0))
+    a.take(move s)
+    assert proc_ids(a)[0] == 8
+}
+
+fn receiving(t: f64, rate: f64) -> model.Snapshot { let s = sample(t, 2, 0, 1); s.servers[0].sent = 0.0; s.servers[0].got = rate; s }
+test "a vein wakes at once and falls asleep slowly" {
+    let a = opened("Sample")
+    a.take(receiving(0.0, 0.0))
+    run(mut a, 1.0)
+    let f = Frame.new()
+    a.frame(mut f)
+    let (thin, dim) = (f.veins[0].v[9], f.veins[0].v[11])
+    a.take(receiving(1.0, 12_000.0))
+    run(mut a, 0.2)
+    a.frame(mut f)
+    assert f.veins[0].v[9] > thin * 1.5 && f.veins[0].v[11] > dim * 1.5
+    assert a.nodes[a.veins[0].seat].awake > 0.5
+    a.take(receiving(2.0, 0.0))
+    run(mut a, 0.2)
+    assert a.veins[0].awake > 0.4
+    run(mut a, 4.0)
+    assert a.veins[0].awake < 0.01
 }
 
 test "names, rates and paths are shortened as designed" {

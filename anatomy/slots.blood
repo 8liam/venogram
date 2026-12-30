@@ -1,5 +1,5 @@
 /// Who is in the picture and where: ranking, places, arrivals and departures. See DESIGN.md, Layout and Life.
-/// `now` is seconds since the anatomy opened. `beatclock` is the same, but slows down when the glass is frozen.
+/// `now` is seconds since the anatomy opened. `beatclock` goes on when the glass moves to another app.
 namespace anatomy
 
 /// Branches on each side, and stems.
@@ -67,10 +67,19 @@ const AVERAGE: f64 = 2.0
 /// A newcomer must beat the lowest shown one by half for this long.
 const BEAT_BY: f64 = 1.5
 const BEAT_FOR: f64 = 1.0
+/// The same for one that has just begun to use the network, when the one it replaces does not.
+const BEAT_SOON: f64 = 0.2
+/// From this many bytes a second on, a process counts as using the network. Less is what idle connections exchange.
+const TALKING: f64 = 200.0
+/// Traffic of a process is forgotten this slowly, in seconds, so that it stays in the picture between two answers.
+const TALK_FADES: f64 = 6.0
+/// What talking and having a connection are worth beside a share of one core.
+const WORTH_TALKING: f64 = 10.0
+const WORTH_CONNECTED: f64 = 0.05
 /// A new file may push out an older one only after that one was seen for a moment.
 const FILE_STAY: f64 = 1.5
-const FROZEN_SPEED: f64 = 0.12
-const FREEZE_TIME: f64 = 0.40
+/// How long the foot line says that the glass is pinned.
+const PINNED_NOTE: f64 = 2.5
 const HOVER_DELAY: f64 = 0.10
 const FOCUS_TIME: f64 = 0.12
 /// Room for a message on an empty side.
@@ -84,9 +93,9 @@ fn Life.is_free(l: Life) -> bool { l is .Free }
 fn Life.is_here(l: Life) -> bool { l is .Here(_) }
 
 /// Place 0 is the heart. `parent` is the place its link starts from.
-@derive(Copy) struct Node { life: Life, id: u64, parent: u64, cpu: f64, want_cpu: f64, r: f64, want_r: f64, beat: f64 }
+@derive(Copy) struct Node { life: Life, id: u64, parent: u64, cpu: f64, want_cpu: f64, r: f64, want_r: f64, beat: f64, awake: f64 }
 @derive(Copy) struct Leaf { life: Life, id: u64, seat: u64, order: u64 }
-@derive(Copy) struct Vein { life: Life, id: u64, seat: u64, strands: u64, sent: f64, got: f64 }
+@derive(Copy) struct Vein { life: Life, id: u64, seat: u64, strands: u64, sent: f64, got: f64, awake: f64, want_awake: f64 }
 /// The average that decides who is shown, and since when it has beaten the lowest shown one.
 @derive(Copy) struct Track { id: u64, avg: f64, looks: u64, ahead: f64 }
 
@@ -97,28 +106,30 @@ pub fn Subject.pid(s: Subject) -> i32 { match s { .App { pid, .. } => pid, .Noth
 @derive(Copy) enum Exit { Staying, Swapping(f64), Closing(f64) }
 /// An item that the pointer can rest on.
 @derive(Copy, Eq) pub enum Spot { Proc(u64), File(u64), Server(u64) }
-/// The two round buttons of the frozen glass.
+/// The two buttons of the pinned glass.
 @derive(Copy, Eq) pub enum Button { Save, Close }
 
 pub struct Anatomy {
     pub labels: Vec<Text>
     subject: Subject, next: Option<Subject>, waiting: Option<model.Snapshot>, exit: Exit
     now: f64, pub beatclock: f64, reduced: bool, trail: Trail, fresh_trail: bool, gx: f64, gy: f64
-    nodes: Vec<Node>, leaves: Vec<Leaf>, veins: Vec<Vein>, cpu: Vec<Track>, traffic: Vec<Track>
+    nodes: Vec<Node>, leaves: Vec<Leaf>, veins: Vec<Vein>, cpu: Vec<Track>, traffic: Vec<Track>, talk: Vec<Track>
+    /// What each process of the snapshot is worth when places are given away.
+    worth: Vec<f64>
     snap: model.Snapshot, taken: bool, orders: Map<u64, u64>, order: u64, files_known: bool, servers_known: bool
     gone: Option<f64>, foot: str, pub new_files: u64, pub new_servers: u64
     /// How full the tree is, from -1 for a heart alone over 0 to 1, and how many twigs of each kind have grown. Both follow the data smoothly.
     full: f64, twigs: [f64; 3], wander: f64
     /// `pointed` is under the pointer now, `spot` is what the picture shows, and `focus` is how far it stands out.
-    frozen: Option<f64>, spot: Option<Spot>, pointed: Option<Spot>, resting: f64, focus: f64, button: Option<Button>, file_page: u64, server_page: u64
+    pinned: Option<f64>, spot: Option<Spot>, pointed: Option<Spot>, resting: f64, focus: f64, button: Option<Button>, file_page: u64, server_page: u64
     /// Lines of the card, and the first of them that is small print.
     card: u64, fine: u64
 }
 
 fn no_snapshot() -> model.Snapshot { model.Snapshot { target: 0, seq: 0, at_ns: 0, flows_ready: false, procs: [], files: [], servers: [], notes: [] } }
-const NO_NODE: Node = Node { life: Life.Free, id: 0, parent: 0, cpu: 0.0, want_cpu: 0.0, r: 7.0, want_r: 7.0, beat: 0.0 }
+const NO_NODE: Node = Node { life: Life.Free, id: 0, parent: 0, cpu: 0.0, want_cpu: 0.0, r: 7.0, want_r: 7.0, beat: 0.0, awake: 0.0 }
 const NO_LEAF: Leaf = Leaf { life: Life.Free, id: 0, seat: 0, order: 0 }
-const NO_VEIN: Vein = Vein { life: Life.Free, id: 0, seat: 0, strands: 0, sent: 0.0, got: 0.0 }
+const NO_VEIN: Vein = Vein { life: Life.Free, id: 0, seat: 0, strands: 0, sent: 0.0, got: 0.0, awake: 0.0, want_awake: 0.0 }
 
 pub fn Anatomy.new() -> Anatomy {
     let labels: Vec<Text> = Vec.with_capacity<Text>(LABELS)
@@ -132,11 +143,11 @@ pub fn Anatomy.new() -> Anatomy {
     Anatomy {
         labels, subject: .Nothing, next: .None, waiting: .None, exit: .Staying
         now: 0.0, beatclock: 0.0, reduced: false, trail: Trail { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0 }, fresh_trail: true, gx: 0.0, gy: 0.0
-        nodes: Vec.filled<Node>(1 + SIDES, NO_NODE), leaves: Vec.filled<Leaf>(SIDES, NO_LEAF), veins: Vec.filled<Vein>(SIDES, NO_VEIN), cpu: [], traffic: []
+        nodes: Vec.filled<Node>(1 + SIDES, NO_NODE), leaves: Vec.filled<Leaf>(SIDES, NO_LEAF), veins: Vec.filled<Vein>(SIDES, NO_VEIN), cpu: [], traffic: [], talk: [], worth: []
         snap: no_snapshot(), taken: false, orders: Map.new<u64, u64>(), order: 0, files_known: false, servers_known: false
         gone: .None, foot: "", new_files: 0, new_servers: 0
         full: -1.0, twigs: [0.0, 0.0, 0.0], wander: 0.0
-        frozen: .None, spot: .None, pointed: .None, resting: 0.0, focus: 0.0, button: .None, file_page: 0, server_page: 0, card: 0, fine: 0
+        pinned: .None, spot: .None, pointed: .None, resting: 0.0, focus: 0.0, button: .None, file_page: 0, server_page: 0, card: 0, fine: 0
     }
 }
 
@@ -165,7 +176,7 @@ pub fn Anatomy.open(mut a: Anatomy, move s: Subject, reduced: bool) {
     a.waiting = .None
     a.fresh_trail = true
     a.foot = ""
-    a.thaw()
+    a.unpin()
     a.begin(move s)
 }
 
@@ -176,6 +187,8 @@ fn Anatomy.begin(mut a: Anatomy, move s: Subject) {
     for i in 0..a.veins.len() { a.veins[i] = NO_VEIN }
     a.cpu.clear()
     a.traffic.clear()
+    a.talk.clear()
+    a.worth.clear()
     a.orders.clear()
     a.order = 0
     a.snap = no_snapshot()
@@ -219,38 +232,40 @@ pub fn Anatomy.close(mut a: Anatomy) { if !(a.exit is .Closing(_)) { a.exit = .C
 /// A line at the foot that takes the place of the counts. Empty brings them back.
 pub fn Anatomy.say(mut a: Anatomy, move s: str) { a.foot = move s; a.write_foot() }
 
-/// Holds the picture still. `clock` is the time of day to show.
-pub fn Anatomy.freeze(mut a: Anatomy, clock: str) { if a.frozen.is_none() { a.frozen = .Some(a.now); a.say("Frozen $clock") } }
-fn Anatomy.thaw(mut a: Anatomy) { a.frozen = .None; a.spot = .None; a.pointed = .None; a.button = .None; a.focus = 0.0; a.resting = 0.0; a.file_page = 0; a.server_page = 0 }
+/// The glass stays where it is and goes on. It has buttons now, and the pointer can read it.
+pub fn Anatomy.pin(mut a: Anatomy) { if a.pinned.is_none() { a.pinned = .Some(a.now); a.write_foot() } }
+fn Anatomy.unpin(mut a: Anatomy) { a.pinned = .None; a.spot = .None; a.pointed = .None; a.button = .None; a.focus = 0.0; a.resting = 0.0; a.file_page = 0; a.server_page = 0 }
 
 /// Moves time on by `dt` with the glass at (`gx`, `gy`).
 pub fn Anatomy.step(mut a: Anatomy, dt: f64, gx: f64, gy: f64) {
     a.now += dt
-    let slow = match a.frozen { .Some(at) => 1.0 + (FROZEN_SPEED - 1.0) * clamp01((a.now - at) / FREEZE_TIME), .None => 1.0 }
-    let motion = dt * slow
-    a.beatclock += motion
+    a.beatclock += dt
     a.wander = if a.reduced { 0.0 } else { a.beatclock }
     a.gx = gx
     a.gy = gy
     if a.fresh_trail { a.trail = Trail { x: gx, y: gy, vx: 0.0, vy: 0.0 }; a.fresh_trail = false }
-    a.trail.follow(gx, gy, motion)
+    a.trail.follow(gx, gy, dt)
     let ease = std.num.min(1.0, dt * 6.0)
     for i in 0..a.nodes.len() {
         a.nodes[i].cpu += (a.nodes[i].want_cpu - a.nodes[i].cpu) * ease
         a.nodes[i].r += (a.nodes[i].want_r - a.nodes[i].r) * ease
-        a.nodes[i].beat += motion * beat_rate(a.nodes[i].cpu)
+        a.nodes[i].beat += dt * beat_rate(a.nodes[i].cpu)
+        a.nodes[i].awake = rouse(a.nodes[i].awake, if i == 0 { 0.0 } else { a.talk_at(i) }, dt)
         if i > 0 && over(a.nodes[i].life, a.now) { a.nodes[i].life = .Free }
     }
     let (left, right) = (false, false)
     for i in 0..a.leaves.len() { if over(a.leaves[i].life, a.now) { a.leaves[i].life = .Free; left = true } }
-    for i in 0..a.veins.len() { if over(a.veins[i].life, a.now) { a.veins[i].life = .Free; right = true } }
-    // Sampling stops in a frozen glass, so a turned page is filled from what is known.
-    if a.frozen.is_some() {
-        if left { a.seat_files() }
-        if right { a.seat_servers() }
+    for i in 0..a.veins.len() {
+        a.veins[i].awake = rouse(a.veins[i].awake, a.veins[i].want_awake, dt)
+        if over(a.veins[i].life, a.now) { a.veins[i].life = .Free; right = true }
+    }
+    // A turned page is filled at once from what is known. Nothing on it is new.
+    if a.pinned.is_some() {
+        if left { a.seat_files(false) }
+        if right { a.seat_servers(false) }
     }
     a.settle(dt)
-    if a.gone is .Some(at) { if a.now - at > GONE_PAUSE && a.exit is .Staying { a.next = .Some(.Nothing); a.exit = .Swapping(a.now) } }
+    if a.gone is .Some(at) { if a.now - at > GONE_PAUSE && a.exit is .Staying && a.pinned.is_none() { a.next = .Some(.Nothing); a.exit = .Swapping(a.now) } }
     if a.exit is .Swapping(at) {
         if a.now - at >= SWAP_TIME {
             a.exit = .Staying
@@ -267,11 +282,11 @@ pub fn Anatomy.step(mut a: Anatomy, dt: f64, gx: f64, gy: f64) {
     if a.focus <= 0.0 && a.spot != a.pointed { a.spot = a.pointed; a.write_card() }
 }
 
-/// Lets the shape of the tree follow what is known. A frozen glass always takes the full shape, which leaves room for
+/// Lets the shape of the tree follow what is known. A pinned glass always takes the full shape, which leaves room for
 /// its buttons and cards.
 fn Anatomy.settle(mut a: Anatomy, dt: f64) {
     if !a.taken { return }
-    let want = if a.frozen.is_some() { 1.0 } else { a.fullness() }
+    let want = if a.pinned.is_some() { 1.0 } else { a.fullness() }
     a.full += (want - a.full) * std.num.min(1.0, dt * 7.0)
     if a.now < TWIG_START && !a.reduced { return }
     let (p, f, s) = a.hidden()
@@ -296,15 +311,16 @@ fn over(l: Life, now: f64) -> bool { match l { .Leaving(at) => now - at >= RETRE
 /// Takes a snapshot. One that is not about the app in the picture is dropped, or kept until the old one has left.
 pub fn Anatomy.take(mut a: Anatomy, move s: model.Snapshot) {
     if a.next is .Some(n) { if n.pid() == s.target { a.waiting = .Some(move s) }; return }
-    if s.target != a.subject.pid() || a.frozen.is_some() || a.gone.is_some() { return }
+    if s.target != a.subject.pid() || a.gone.is_some() { return }
     if s.notes.contains(model.Note.Gone) {
         a.gone = .Some(a.now)
         a.set(L_STATS, SAY_QUIT.clone())
         // Nothing beats and nothing flows any more.
         for i in 0..a.nodes.len() { a.nodes[i].want_cpu = 0.0 }
-        for i in 0..a.veins.len() { a.veins[i].sent = 0.0; a.veins[i].got = 0.0 }
+        for i in 0..a.veins.len() { a.veins[i].sent = 0.0; a.veins[i].got = 0.0; a.veins[i].want_awake = 0.0 }
         return
     }
+    if a.is_read() { a.refresh(s); return }
     let dt = if !a.taken || s.at_ns <= a.snap.at_ns { 0.0 } else { (s.at_ns - a.snap.at_ns).to_f64() / 1_000_000_000.0 }
     let first = !a.taken
     a.snap = move s
@@ -312,11 +328,12 @@ pub fn Anatomy.take(mut a: Anatomy, move s: model.Snapshot) {
     let old = std.mem.replace(mut a.cpu, [])
     for p in a.snap.procs { a.cpu.push(tracked(old, p.id, p.cpu, dt)) }
     old = std.mem.replace(mut a.traffic, [])
-    for v in a.snap.servers { a.traffic.push(tracked(old, v.id, std.num.max(0.0, v.sent) + std.num.max(0.0, v.got), dt)) }
+    for v in a.snap.servers { a.traffic.push(tracked(old, v.id, traffic_of(v), dt)) }
+    a.weigh(dt)
     a.seat_procs()
     a.number_files()
-    a.seat_files()
-    a.seat_servers()
+    a.seat_files(true)
+    a.seat_servers(true)
     // The first look finds the tree in its shape. Only later changes are seen to move.
     if first { a.full = a.fullness() }
     // A program that is no app has no name of its own until the kernel gives one.
@@ -327,6 +344,58 @@ pub fn Anatomy.take(mut a: Anatomy, move s: model.Snapshot) {
     a.files_known = true
     // nettop answers a little later than the kernel. What it adds then was open all along.
     a.servers_known = a.snap.flows_ready || a.snap.notes.contains(model.Note.FlowsLimited)
+}
+
+/// Bytes a second in both directions. Unknown rates count as none.
+fn traffic_of(v: model.Server) -> f64 { std.num.max(0.0, v.sent) + std.num.max(0.0, v.got) }
+
+/// Whether the pointer rests on something. Then every item keeps its place until it leaves.
+fn Anatomy.is_read(a: Anatomy) -> bool { a.pinned.is_some() && (a.pointed.is_some() || a.spot.is_some()) }
+
+/// Brings the numbers of known items up to date, and nothing else.
+fn Anatomy.refresh(mut a: Anatomy, s: model.Snapshot) {
+    for i in 0..a.snap.procs.len() {
+        for p in s.procs { if p.id == a.snap.procs[i].id { a.snap.procs[i].cpu = p.cpu; a.snap.procs[i].memory = p.memory } }
+        for k in 0..a.nodes.len() { if k > 0 && a.nodes[k].id == a.snap.procs[i].id { a.nodes[k].want_cpu = a.snap.procs[i].cpu } }
+    }
+    for i in 0..a.snap.servers.len() {
+        // One that is gone by now moves nothing.
+        let (count, sent, got): (u32, f64, f64) = (a.snap.servers[i].count, 0.0, 0.0)
+        for v in s.servers { if v.id == a.snap.servers[i].id { count = v.count; sent = v.sent; got = v.got } }
+        a.snap.servers[i].count = count
+        a.snap.servers[i].sent = sent
+        a.snap.servers[i].got = got
+    }
+    a.weigh(0.0)
+    for i in 0..a.veins.len() {
+        for k in 0..a.snap.servers.len() { if a.veins[i].life.is_here() && a.snap.servers[k].id == a.veins[i].id { a.update_vein(i, k) } }
+    }
+    a.write_heart()
+    a.write_foot()
+    a.write_card()
+}
+
+/// Works out what each process is worth: first who uses the network, then who is busy, then who has a connection.
+fn Anatomy.weigh(mut a: Anatomy, dt: f64) {
+    let old = std.mem.replace(mut a.talk, [])
+    a.worth.clear()
+    for i in 0..a.snap.procs.len() {
+        let id = a.snap.procs[i].id
+        let (now, connected) = (0.0f64, false)
+        for v in a.snap.servers { if v.owner == id && !(v.label is .ThisMac(_)) { connected = true; now += traffic_of(v) } }
+        let last: f64 = 0.0
+        for t in old { if t.id == id { last = t.avg } }
+        let avg = std.num.max(now, last * std.f64.exp(-dt / TALK_FADES))
+        a.talk.push(Track { id, avg, looks: 0, ahead: -1.0 })
+        let cpu = if i < a.cpu.len() { a.cpu[i].avg } else { 0.0 }
+        a.worth.push(cpu + if avg >= TALKING { WORTH_TALKING + std.f64.log10(avg) } else if connected { WORTH_CONNECTED } else { 0.0 })
+    }
+}
+/// How awake the network keeps the process at place `i` now.
+fn Anatomy.talk_at(a: Anatomy, i: u64) -> f64 {
+    let most: f64 = 0.0
+    for v in a.veins { if v.life.is_here() && v.seat == i { most = std.num.max(most, v.want_awake) } }
+    most
 }
 
 /// A running mean over the first looks, then over about two seconds.
@@ -380,7 +449,7 @@ fn Anatomy.seat_procs(mut a: Anatomy) {
         let r = node_radius(p.memory)
         let name = helper_name(p.name, a.snap_title())
         let born = a.birth(place - 1, batch, PROC_START, PROC_STEP)
-        a.nodes[place] = Node { life: .Here(born), id: p.id, parent: 0, cpu: p.cpu, want_cpu: p.cpu, r, want_r: r, beat: (p.id % 7).to_f64() * 0.13 }
+        a.nodes[place] = Node { life: .Here(born), id: p.id, parent: 0, cpu: p.cpu, want_cpu: p.cpu, r, want_r: r, beat: (p.id % 7).to_f64() * 0.13, awake: 0.0 }
         a.name_proc(place - 1, name)
         batch += 1
     }
@@ -395,13 +464,13 @@ fn Anatomy.seat_procs(mut a: Anatomy) {
 
 fn Anatomy.snap_title(a: Anatomy) -> str { match a.subject { .App { title, .. } => title.clone(), .Nothing => "" } }
 
-/// The highest ranked process that is not in the picture, by CPU and then by memory.
+/// The highest ranked process that is not in the picture, by its worth and then by memory.
 fn Anatomy.best_proc(a: Anatomy) -> Option<u64> {
     let best: Option<u64> = .None
     for i in 0..a.snap.procs.len() {
         let p = a.snap.procs[i]
         if p.link == model.Link.Root || a.shows_proc(p.id) { continue }
-        if best is .Some(b) { if a.cpu[i].avg < a.cpu[b].avg || (a.cpu[i].avg == a.cpu[b].avg && p.memory <= a.snap.procs[b].memory) { continue } }
+        if best is .Some(b) { if a.worth[i] < a.worth[b] || (a.worth[i] == a.worth[b] && p.memory <= a.snap.procs[b].memory) { continue } }
         best = .Some(i)
     }
     best
@@ -412,17 +481,19 @@ fn Anatomy.shows_proc(a: Anatomy, id: u64) -> bool {
 }
 
 /// With every place taken, a process that beats the lowest shown one by half for a second makes it leave.
+/// One that has begun to use the network does not have to wait for that long.
 fn Anatomy.challenge_proc(mut a: Anatomy, best: u64) {
-    let (low, low_avg): (u64, f64) = (0, 0.0)
+    let (low, least): (u64, f64) = (0, 0.0)
     for i in 1..a.nodes.len() {
         if !a.nodes[i].life.is_here() { continue }
-        let avg: f64 = 0.0
-        for t in a.cpu { if t.id == a.nodes[i].id { avg = t.avg } }
-        if low == 0 || avg < low_avg { low = i; low_avg = avg }
+        let worth: f64 = 0.0
+        for k in 0..a.snap.procs.len() { if a.snap.procs[k].id == a.nodes[i].id { worth = a.worth[k] } }
+        if low == 0 || worth < least { low = i; least = worth }
     }
     if low == 0 { return }
-    let ahead = a.cpu[best].avg > std.num.max(0.02, low_avg * BEAT_BY)
-    if challenge(mut a.cpu, best, ahead, a.now) { a.nodes[low].life = .Leaving(a.now) }
+    let ahead = a.worth[best] > std.num.max(0.02, least * BEAT_BY)
+    let wait = if a.worth[best] >= WORTH_TALKING && least < WORTH_TALKING { BEAT_SOON } else { BEAT_FOR }
+    if challenge(mut a.cpu, best, ahead, a.now, wait) { a.nodes[low].life = .Leaving(a.now) }
 }
 
 /// Numbers every file in the order it was first seen. In the first look, the sampler's order counts.
@@ -446,7 +517,8 @@ fn Anatomy.ranked_files(a: Anatomy) -> Vec<(u64, u64)> {
     out
 }
 
-fn Anatomy.seat_files(mut a: Anatomy) {
+/// `news` is false when a page was turned.
+fn Anatomy.seat_files(mut a: Anatomy, news: bool) {
     let ranked = a.ranked_files()
     for i in 0..a.leaves.len() {
         if !a.leaves[i].life.is_here() { continue }
@@ -475,7 +547,7 @@ fn Anatomy.seat_files(mut a: Anatomy) {
         a.leaves[place] = Leaf { life: .Here(born), id: f.id, seat: a.seat_of(f.owner), order: ranked[k].0 }
         a.set(L_FILE + place, move name)
         a.set(L_FOLDER + place, move folder)
-        if a.files_known && a.frozen.is_none() && born > QUIET_START { a.new_files += 1 }
+        if a.files_known && news && born > QUIET_START { a.new_files += 1 }
         batch += 1
     }
 }
@@ -499,7 +571,7 @@ fn Anatomy.outranks(a: Anatomy, x: u64, y: u64) -> bool {
     a.snap.servers[x].count > a.snap.servers[y].count
 }
 
-fn Anatomy.seat_servers(mut a: Anatomy) {
+fn Anatomy.seat_servers(mut a: Anatomy, news: bool) {
     let ranked = a.ranked_servers()
     let places = a.veins.len()
     let lowest = places
@@ -511,17 +583,12 @@ fn Anatomy.seat_servers(mut a: Anatomy) {
             let v = a.snap.servers[ranked[k]]
             if v.id != a.veins[i].id { continue }
             found = true
-            let (name_room, detail_room) = side_room(i)
-            let detail = server_detail(v, detail_room)
             a.veins[i].seat = a.seat_of(v.owner)
-            a.veins[i].strands = std.num.min(5, v.count.to_u64())
-            a.veins[i].sent = pulse(v.sent)
-            a.veins[i].got = pulse(v.got)
+            a.update_vein(i, ranked[k])
             if lowest == places || k > lowest_rank { lowest = i; lowest_rank = k }
             // The label can improve: the process at the other end is known only once nettop has answered.
-            let name = fitted(.Strong, server_name(v.label, v.address, true), name_room)
+            let name = fitted(.Strong, server_name(v.label, v.address, true), side_room(i).0)
             a.set(L_SERVER + i, move name)
-            a.set(L_DETAIL + i, move detail)
         }
         if !found { a.veins[i].life = .Leaving(a.now) }
     }
@@ -543,27 +610,39 @@ fn Anatomy.seat_servers(mut a: Anatomy) {
         let born = a.birth(place, batch, SERVER_START, SERVER_STEP)
         let (name_room, detail_room) = side_room(place)
         let (name, detail) = (fitted(.Strong, server_name(v.label, v.address, true), name_room), server_detail(v, detail_room))
-        a.veins[place] = Vein { life: .Here(born), id: v.id, seat: a.seat_of(v.owner), strands: std.num.min(5, v.count.to_u64()), sent: pulse(v.sent), got: pulse(v.got) }
+        a.veins[place] = Vein { life: .Here(born), id: v.id, seat: a.seat_of(v.owner), strands: std.num.min(5, v.count.to_u64()), sent: pulse(v.sent), got: pulse(v.got), awake: 0.0, want_awake: awake(traffic_of(v)) }
         a.set(L_SERVER + place, move name)
         a.set(L_DETAIL + place, move detail)
-        if a.servers_known && a.frozen.is_none() && born > QUIET_START { a.new_servers += 1 }
+        if a.servers_known && news && born > QUIET_START { a.new_servers += 1 }
         batch += 1
     }
+}
+
+/// Shows the traffic and the connections of server `k` of the snapshot on vein `i`.
+fn Anatomy.update_vein(mut a: Anatomy, i: u64, k: u64) {
+    let v = a.snap.servers[k]
+    let detail = server_detail(v, side_room(i).1)
+    a.veins[i].strands = std.num.min(5, v.count.to_u64())
+    a.veins[i].sent = pulse(v.sent)
+    a.veins[i].got = pulse(v.got)
+    a.veins[i].want_awake = awake(traffic_of(v))
+    a.set(L_DETAIL + i, move detail)
 }
 
 /// A server beats the lowest shown one by half its traffic for a second, or by not being on this Mac.
 fn Anatomy.challenge_server(mut a: Anatomy, best: u64, low: u64, low_index: u64) {
     let local = a.snap.servers[low_index].label is .ThisMac(_) && !(a.snap.servers[best].label is .ThisMac(_))
     let ahead = local || a.traffic[best].avg > std.num.max(50.0, a.traffic[low_index].avg * BEAT_BY)
-    if challenge(mut a.traffic, best, ahead, a.now) { a.veins[low].life = .Leaving(a.now) }
+    let wait = if a.traffic[best].avg >= TALKING && a.traffic[low_index].avg < TALKING { BEAT_SOON } else { BEAT_FOR }
+    if challenge(mut a.traffic, best, ahead, a.now, wait) { a.veins[low].life = .Leaving(a.now) }
 }
 
 /// True once `best` has been ahead for long enough. Everyone else starts over.
-fn challenge(mut tracks: Vec<Track>, best: u64, ahead: bool, now: f64) -> bool {
+fn challenge(mut tracks: Vec<Track>, best: u64, ahead: bool, now: f64, wait: f64) -> bool {
     for i in 0..tracks.len() { if i != best || !ahead { tracks[i].ahead = -1.0 } }
     if !ahead { return false }
     if tracks[best].ahead < 0.0 { tracks[best].ahead = now }
-    now - tracks[best].ahead >= BEAT_FOR
+    now - tracks[best].ahead >= wait
 }
 
 fn Anatomy.write_heart(mut a: Anatomy) {
@@ -578,6 +657,7 @@ fn Anatomy.write_heart(mut a: Anatomy) {
 /// What is not drawn, or what there is to say instead.
 fn Anatomy.write_foot(mut a: Anatomy) {
     if !a.foot.is_empty() { let s = a.foot.clone(); a.set(L_FOOT, move s); return }
+    if a.pinned is .Some(at) { if a.now - at < PINNED_NOTE { a.set(L_FOOT, SAY_PINNED.clone()); return } }
     if a.now < 2.0 && a.snap.notes.contains(model.Note.HelpersElsewhere) { a.set(L_FOOT, SAY_HELPERS.clone()); return }
     let (p, f, s) = a.hidden()
     a.set(L_FOOT, counts(p, f, s))

@@ -135,7 +135,7 @@ fragment float4 fs_icon(V in [[stage_in]], constant U &u [[buffer(0)]], texture2
     return float4(c.rgb * (1 + 0.16 * in.d.x), c.a) * in.c.w * inside(in.p, u);
 }
 
-// Cards, buttons and the freeze ring. a = centre,half size  b = radius,line width,shape  c = colour,alpha
+// Cards, buttons and the ring of a pinned glass. a = centre,half size  b = radius,line width,shape  c = colour,alpha
 vertex V vs_plate(uint i [[vertex_id]], uint n [[instance_id]], constant U &u [[buffer(0)]], const device Inst *in [[buffer(1)]]) {
     Inst v = in[n]; float2 k = float2((i & 1) ? 1 : -1, (i & 2) ? 1 : -1) * (v.a.zw + 26.0);
     V o = {}; o.p = v.a.xy + k; o.pos = ndc(o.p, u); o.q = k; o.c = v.c; o.d = v.b; o.e = v.a.zw; return o;

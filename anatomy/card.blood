@@ -1,4 +1,4 @@
-/// The frozen glass: its ring, its two buttons, and the card for the item under the pointer.
+/// The pinned glass: its ring, its two buttons, and the card for the item under the pointer.
 namespace anatomy
 
 const CARD_WIDTH: f64 = 226.0
@@ -138,9 +138,14 @@ fn Anatomy.spot_under(a: Anatomy, x: f64, y: f64) -> Option<Spot> {
     best
 }
 
-/// Tells a frozen glass where the pointer is, in points from its centre.
+/// Tells a pinned glass where the pointer is, in points from its centre. When it leaves the glass, the first page comes
+/// back, because that is where news arrives.
 pub fn Anatomy.point(mut a: Anatomy, x: f64, y: f64) {
-    if a.frozen.is_none() { return }
+    if a.pinned.is_none() { return }
+    if x * x + y * y > RADIUS * RADIUS {
+        if a.file_page > 0 { a.show_page(true, 0) }
+        if a.server_page > 0 { a.show_page(false, 0) }
+    }
     let b = button_under(x, y)
     a.button = b
     let s = if b.is_some() { Option<Spot>.None } else { a.spot_under(x, y) }
@@ -164,7 +169,7 @@ pub fn button_under(x: f64, y: f64) -> Option<Button> {
 
 /// Turns the page of the side the pointer is on. Past the last page comes the first.
 pub fn Anatomy.page(mut a: Anatomy, x: f64, forward: bool) {
-    if a.frozen.is_none() { return }
+    if a.pinned.is_none() { return }
     let files = x < 0.0
     let total: u64 = 0
     if files { for f in a.snap.files { if !f.quiet { total += 1 } } } else { total = a.snap.servers.len() }
@@ -172,19 +177,22 @@ pub fn Anatomy.page(mut a: Anatomy, x: f64, forward: bool) {
     let pages = (total + size - 1) / size
     if pages < 2 { return }
     let at = if files { a.file_page } else { a.server_page }
-    at = if forward { (at + 1) % pages } else { (at + pages - 1) % pages }
+    a.show_page(files, if forward { (at + 1) % pages } else { (at + pages - 1) % pages })
+}
+/// Clears one side. The next frames fill it from page `at`.
+fn Anatomy.show_page(mut a: Anatomy, files: bool, at: u64) {
     if files {
         a.file_page = at
-        for i in 0..size { if a.leaves[i].life.is_here() { a.leaves[i].life = .Leaving(a.now) } }
+        for i in 0..a.leaves.len() { if a.leaves[i].life.is_here() { a.leaves[i].life = .Leaving(a.now) } }
     } else {
         a.server_page = at
-        for i in 0..size { if a.veins[i].life.is_here() { a.veins[i].life = .Leaving(a.now) } }
+        for i in 0..a.veins.len() { if a.veins[i].life.is_here() { a.veins[i].life = .Leaving(a.now) } }
     }
     a.pointed = .None
 }
 
-fn Anatomy.draw_frozen(a: Anatomy, mut f: Frame, keep: f64) {
-    let .Some(at) = a.frozen else { return }
+fn Anatomy.draw_pinned(a: Anatomy, mut f: Frame, keep: f64) {
+    let .Some(at) = a.pinned else { return }
     let k = clamp01((a.now - at) / 0.15) * keep
     plate(mut f.plates, .Ring, 0.0, 0.0, FILM_RADIUS, FILM_RADIUS, FILM_RADIUS, RING_WIDTH, WHITE, 0.95 * k)
     for b in [Button.Save, Button.Close] {

@@ -26,6 +26,10 @@ fn beat_rate(cpu: f64) -> f64 { 0.55 + 2.1 * std.num.min(1.0, cpu) }
 fn beat_strength(cpu: f64) -> f64 { std.num.min(1.0, 2.2 * cpu) }
 /// Brightness of a pulse for bytes a second. No traffic, no pulse.
 fn pulse(rate: f64) -> f64 { if rate <= 0.0 { 0.0 } else { clamp01(std.f64.log10(1.0 + rate / 100.0) / 4.0) } }
+/// How awake a vessel is for bytes a second: 0 at rest and 1 from 15 KB on. An answer that streams in as text is near the middle.
+fn awake(rate: f64) -> f64 { if rate <= 0.0 { 0.0 } else { clamp01(std.f64.log10(1.0 + rate / 150.0) / 2.0) } }
+/// Moves `x` toward `want`: up at once, so that an answer is seen, and down slowly, so that short pauses do not flicker.
+fn rouse(x: f64, want: f64, dt: f64) -> f64 { x + (want - x) * std.num.min(1.0, dt * if want > x { 14.0 } else { 1.6 }) }
 /// Radius of a process node for its memory.
 fn node_radius(memory: u64) -> f64 { 7.0 + 9.0 * clamp01(std.f64.log2(1.0 + memory.to_f64() / 67108864.0) / 5.0) }
 

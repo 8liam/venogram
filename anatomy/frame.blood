@@ -5,7 +5,7 @@ namespace anatomy
 @derive(Copy) @repr(C) pub struct Inst { pub v: [f32; 16] }
 
 /// Everything to draw in one frame, in drawing order. `bones` are vessels that belong to the app and `veins` are those
-/// that lead out of the Mac. `marks` are what they end in. `plates` are cards, buttons and the freeze ring, and `notes` is
+/// that lead out of the Mac. `marks` are what they end in. `plates` are cards, buttons and the ring of a pinned glass, and `notes` is
 /// the text that lies on top of them.
 pub struct Frame { pub bones: Vec<Inst>, pub veins: Vec<Inst>, pub marks: Vec<Inst>, pub icon: Vec<Inst>, pub words: Vec<Inst>, pub plates: Vec<Inst>, pub notes: Vec<Inst> }
 
