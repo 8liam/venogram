@@ -205,3 +205,15 @@ WindowServer kept a panel with the two live views on the display for a quarter o
 ## 50. The stage has an icon
 
 Considered: the blank icon that macOS gives a bundle without one. The heart is the largest thing in the glass, so in pictures of the test app it was a pale placeholder. `scripts/stage.sh` draws a plain document icon.
+
+## 51. A long process name gets two lines
+
+Considered: the middle cut out, as before, and moving long names to the top place. `SetStore...vice` tells nobody what the process is, although the glass has the room, and a place shows rank. Now a name that is too wide for its place is broken between words into two smaller lines. The old limit of 20 characters is gone for processes, so the top place shows `SetStoreUpdateService` whole.
+
+## 52. One CI job with two caches
+
+Considered: a job for each check. Every macOS job starts a machine, restores the compiler and is billed as a whole minute times ten in a private repo, while all compiling together is short. The compiler has a cache that changes with `blood.lock`. Packages and compiled code have a second one that starts from the last run. A push that only changes documents runs nothing. Releases are made from a tag by the same job, so nothing is released that was not tested.
+
+## 53. The first release stays in the private repo
+
+The human asked for a release and allowed a public repo if that is needed. It is not: Actions and releases work in a private one, and going public cannot be undone. Only people with access to the repo can download it. The app is signed ad hoc, because notarization needs a paid Apple account, so macOS asks once before it opens a downloaded copy.

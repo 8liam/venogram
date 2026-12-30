@@ -12,6 +12,8 @@ const MARK_GAP: f64 = 6.0
 const LABEL_GAP: f64 = 18.0
 /// A process has its name above it.
 const NAME_ABOVE: f64 = 5.0
+/// From one line of such a name to the next.
+const NAME_STEP: f64 = 13.0
 /// Lower edges of the lines beside a tip and below the heart.
 const NAME_LOW: f64 = -3.0
 const DETAIL_LOW: f64 = -17.0
@@ -191,7 +193,9 @@ fn Anatomy.draw_procs(a: Anatomy, mut f: Frame, p: Pose) {
         let b = beat(n.beat) * beat_strength(n.cpu)
         let ring = if n.cpu > 0.05 && !a.reduced { std.num.max(0.001, n.beat - std.f64.floor(n.beat)) } else { 0.0 }
         mark(mut f.marks, .Cell, x, y, n.r * q.node * (if a.reduced { 1.0 } else { p.keep * (1.0 + 0.16 * b) }), BONE, clamp01(q.node) * p.keep * lit, 0.10 + b, ring)
-        word(mut f.words, L_PROC + i - 1, x + PROC_ASIDE[i - 1], y, 0.0, n.r + NAME_ABOVE, 0.5, SNOW, q.text * p.keep * lit)
+        let two = !a.labels[L_PROC_LOWER + i - 1].text.is_empty()
+        word(mut f.words, L_PROC + i - 1, x + PROC_ASIDE[i - 1], y, 0.0, n.r + NAME_ABOVE + if two { NAME_STEP } else { 0.0 }, 0.5, SNOW, q.text * p.keep * lit)
+        if two { word(mut f.words, L_PROC_LOWER + i - 1, x + PROC_ASIDE[i - 1], y, 0.0, n.r + NAME_ABOVE, 0.5, SNOW, q.text * p.keep * lit) }
     }
 }
 

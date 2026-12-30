@@ -65,7 +65,7 @@ SF Pro with fixed-width digits, from `monospacedDigitSystemFontOfSize:weight:`.
 | Body | 13 | 0.23 | CPU and memory, messages, buttons |
 | Small | 11.5 | 0.23 | Folders, addresses, rates, cards, the foot line |
 
-Behind each label on the film is a soft dark patch, alpha 0.50, with no visible edge. Text on paper has none. Labels sit on whole pixels. Names longer than 20 characters lose their middle, `Library Cach...ervice`, and a name that would still reach the rim or a neighbour is cut further. Use three full stops.
+Behind each label on the film is a soft dark patch, alpha 0.50, with no visible edge. Text on paper has none. Labels sit on whole pixels. Names of files and servers longer than 20 characters lose their middle, `Library Cach...ervice`, and one that would still reach the rim or a neighbour is cut further. Use three full stops. A process name is whole on one line if it fits. If not, it gets two lines in Small, broken between words: `SetStore` over `UpdateService`. Only a name that fits neither way loses its middle.
 
 ## Layout
 
@@ -73,7 +73,7 @@ One tree that grows upward: files to the left, processes on top, servers to the 
 
 - Heart: the app icon in its own colours, 84 wide, at (0, -136). Its name is centred below it and CPU and memory below that: `CPU 22%  312 MB`. Both numbers are totals for the whole tree. CPU is a share of one core and can pass 100.
 - With fewer than six items the heart is larger and higher, and moves down smoothly as more arrive: 116 wide at (0, -74) with almost nothing else, 128 wide at (0, 26) when it is alone.
-- Processes, by CPU: (0, 200), (-84, 172), (84, 172), (-150, 138), (150, 138). The name is centred above the ball. The ball's radius is `7 + 9 * clamp(log2(1 + memory / 64 MB) / 5, 0, 1)`.
+- Processes, by CPU: (0, 200), (-84, 172), (84, 172), (-150, 138), (150, 138). The name is centred above the ball, on one line or two. The ball's radius is `7 + 9 * clamp(log2(1 + memory / 64 MB) / 5, 0, 1)`.
 - Files, newest first: (-104, 8), (-90, 52), (-99, -36), (-82, 96), (-91, -80). Name and folder are right aligned and end 18 to the left.
 - Servers, by rate and then by number of connections: the same places on the right. Name and detail are left aligned.
 - What has no place is counted in Small, Ash text at (0, -251): `+4 processes  +31 files  +2 servers`. Leave out any part that is zero.

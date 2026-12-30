@@ -60,6 +60,31 @@ pub fn fitted(f: Face, s: str, room: f64) -> str {
     out
 }
 
+/// The bytes of `s` after which a new word starts, and where that word starts: at a space, a dash or a new capital.
+fn seams(s: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 1..s.len() {
+        let (a, b) = (s.byte(i - 1), s.byte(i))
+        if b == ' ' { out.push((i, i + 1)) } else if a == '-' || a == '_' || a == '.' || (b >= 'A' && b <= 'Z' && a >= 'a' && a <= 'z') { out.push((i, i)) }
+    }
+    out
+}
+
+/// The name of a process above its ball. One that is wider than `room` gets two smaller lines, broken between words, the
+/// second below the first. Only a name that does not fit there either loses its middle.
+pub fn name_lines(s: str, room: f64) -> (Face, str, str) {
+    if width(.Strong, s) <= room { return (.Strong, s.clone(), "") }
+    let best = room
+    let lines: Option<(str, str)> = .None
+    for (end, next) in seams(s) {
+        let (upper, lower) = (s[0..end].clone(), s[next..].clone())
+        let wide = std.num.max(width(.Small, upper), width(.Small, lower))
+        if wide <= best { best = wide; lines = .Some((upper, lower)) }
+    }
+    if lines is .Some((upper, lower)) { return (.Small, upper, lower) }
+    (.Strong, fitted(.Strong, s, room), "")
+}
+
 /// What to call a helper beside its app: "Sample Editor Helper (Renderer)" is "Renderer" there. The card has the full name.
 pub fn helper_name(name: str, app: str) -> str {
     let s = name.clone()

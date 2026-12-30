@@ -7,7 +7,7 @@ const SIDES: u64 = 5
 /// Tips of the stems: a crown over the tree, the busiest at the top.
 const PROC_PLACES: [(f64, f64); 5] = [(0.0, 200.0), (-84.0, 172.0), (84.0, 172.0), (-150.0, 138.0), (150.0, 138.0)]
 /// Room for each name, and how far it moves outwards, so that none reaches a neighbour or its stem.
-const PROC_ROOM: [f64; 5] = [240.0, 118.0, 118.0, 104.0, 104.0]
+const PROC_ROOM: [f64; 5] = [250.0, 127.0, 127.0, 112.0, 112.0]
 const PROC_ASIDE: [f64; 5] = [0.0, 0.0, 0.0, -6.0, 6.0]
 /// Tips of the branches, to the right. Files have the same places on the left.
 const SIDE_PLACES: [(f64, f64); 5] = [(104.0, 8.0), (90.0, 52.0), (99.0, -36.0), (82.0, 96.0), (91.0, -80.0)]
@@ -43,7 +43,9 @@ pub const L_CARD: u64 = 37
 pub const CARD_LINES: u64 = 13
 /// The app's name, for the corner of a clip. Nothing else draws it.
 pub const L_BRAND: u64 = 50
-const LABELS: u64 = 51
+/// The second line of a process name that needs one.
+const L_PROC_LOWER: u64 = 51
+const LABELS: u64 = 56
 
 /// When each kind of item first shows, how far apart they start, and how long after the start of its link the node comes.
 const PROC_START: f64 = 0.10
@@ -143,6 +145,15 @@ fn Anatomy.set(mut a: Anatomy, slot: u64, move s: str) {
     if a.labels[slot].text == s { return }
     a.labels[slot].text = move s
     a.labels[slot].rev += 1
+}
+
+/// Writes the name above process place `i`, on one line or two.
+fn Anatomy.name_proc(mut a: Anatomy, i: u64, name: str) {
+    let (face, upper, lower) = name_lines(name, PROC_ROOM[i])
+    let slot = L_PROC + i
+    if a.labels[slot].face != face { a.labels[slot].face = face; a.labels[slot].rev += 1 }
+    a.set(slot, upper)
+    a.set(L_PROC_LOWER + i, lower)
 }
 
 /// Starts the picture of `s` from nothing. The glass itself is the app's business.
@@ -370,7 +381,7 @@ fn Anatomy.seat_procs(mut a: Anatomy) {
         let name = helper_name(p.name, a.snap_title())
         let born = a.birth(place - 1, batch, PROC_START, PROC_STEP)
         a.nodes[place] = Node { life: .Here(born), id: p.id, parent: 0, cpu: p.cpu, want_cpu: p.cpu, r, want_r: r, beat: (p.id % 7).to_f64() * 0.13 }
-        a.set(L_PROC + place - 1, fitted(.Body, name, PROC_ROOM[place - 1]))
+        a.name_proc(place - 1, name)
         batch += 1
     }
     for i in 1..a.nodes.len() {

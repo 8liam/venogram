@@ -107,6 +107,8 @@ fn Anatomy.spot_at(a: Anatomy, s: Spot) -> (f64, f64) {
 fn spot_number(i: u64) -> Spot { if i <= SIDES { .Proc(i) } else if i <= 2 * SIDES { .File(i - SIDES - 1) } else { .Server(i - 2 * SIDES - 1) } }
 const SPOTS: u64 = 1 + 3 * SIDES
 
+fn Anatomy.label_width(a: Anatomy, slot: u64) -> f64 { width(a.labels[slot].face, a.labels[slot].text) }
+
 /// The item whose mark or label is under (`x`, `y`). The nearest one wins.
 fn Anatomy.spot_under(a: Anatomy, x: f64, y: f64) -> Option<Spot> {
     let best: Option<Spot> = .None
@@ -121,7 +123,12 @@ fn Anatomy.spot_under(a: Anatomy, x: f64, y: f64) -> Option<Spot> {
         let beside = std.f64.abs(dy + 2.0) < 18.0
         let inside = match s {
             .Proc(0) => std.f64.abs(dx) < std.num.max(half, width(.Title, a.labels[L_TITLE].text) * 0.5) && dy < half && dy > STATS_LOW - half && (dy < -half || std.f64.abs(dx) < half),
-            .Proc(k) => { let r = a.nodes[k].r + 4.0; dy > -r && dy < r + 18.0 && std.f64.abs(dx - PROC_ASIDE[k - 1]) < std.num.max(r, width(.Strong, a.labels[L_PROC + k - 1].text) * 0.5) },
+            .Proc(k) => {
+                let r = a.nodes[k].r + 4.0
+                let (upper, lower) = (L_PROC + k - 1, L_PROC_LOWER + k - 1)
+                let high = r + 18.0 + if a.labels[lower].text.is_empty() { 0.0 } else { NAME_STEP }
+                dy > -r && dy < high && std.f64.abs(dx - PROC_ASIDE[k - 1]) < std.num.max(r, std.num.max(a.label_width(upper), a.label_width(lower)) * 0.5)
+            },
             .File(k) => beside && dx < 8.0 && dx > -LABEL_GAP - std.num.max(width(.Strong, a.labels[L_FILE + k].text), width(.Small, a.labels[L_FOLDER + k].text)),
             .Server(k) => beside && dx > -8.0 && dx < LABEL_GAP + std.num.max(width(.Strong, a.labels[L_SERVER + k].text), width(.Small, a.labels[L_DETAIL + k].text)),
         }

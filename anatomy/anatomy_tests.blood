@@ -204,7 +204,20 @@ test "no label crosses the rim or another label" {
     run(mut a, 1.5)
     let f = Frame.new()
     a.frame(mut f)
-    assert f.words.len() == 3 + 5 + 10 + 10
+    // The top process has room for the whole name on two lines.
+    assert f.words.len() == 3 + 6 + 10 + 10
+    assert clashes(a, f.words) == ""
+}
+
+test "names on two lines cross nothing in any place" {
+    let a = opened("Sample")
+    let s = crowded()
+    for i in 1..s.procs.len() { s.procs[i].name = "Library Caches Privacy Service" }
+    a.take(move s)
+    run(mut a, 1.5)
+    let f = Frame.new()
+    a.frame(mut f)
+    assert f.words.len() == 3 + 5 + 4 + 10 + 10
     assert clashes(a, f.words) == ""
 }
 
@@ -288,6 +301,16 @@ test "names, rates and paths are shortened as designed" {
     assert lines.len() == 2
     for l in lines { assert width(.Small, l) <= CARD_ROOM }
     assert lines[0].starts_with("/Users/someone") && lines[1].ends_with("note.txt")
+}
+
+test "a long process name takes two lines before it loses anything" {
+    let outer = PROC_ROOM[3]
+    assert name_lines("Renderer", outer) == (.Strong, "Renderer", "")
+    assert name_lines("SetStoreUpdateService", outer) == (.Small, "SetStoreUpdate", "Service") || name_lines("SetStoreUpdateService", outer) == (.Small, "SetStore", "UpdateService")
+    assert name_lines("Library Caches Privacy Service", outer) == (.Small, "Library Caches", "Privacy Service")
+    assert name_lines("SetStoreUpdateService", PROC_ROOM[0]) == (.Strong, "SetStoreUpdateService", "")
+    let (face, cut, none) = name_lines("averylongnamewithoutanyplacetobreakit", outer)
+    assert face == Face.Strong && cut.contains(DOTS) && none.is_empty() && width(face, cut) <= outer
 }
 
 test "reduced motion shows vessels whole and draws no rings" {
