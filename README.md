@@ -12,7 +12,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/evidence/app-glass.png" alt="A round glass over a document window. In the middle is the icon of an app called Stage, with CPU 43% and 29 MB. Blue lines link it to four processes and four open files. Red lines run to the Cloudflare, Google, GitHub and Fastly networks, each with an address." width="600">
+  <img src="docs/evidence/app-glass.png" alt="A round glass over a document window. Inside it the window is dark film, and a tree grows out of the icon of an app called Stage, with CPU 40% and 29 MB below. Pale branches reach four processes at the top and four open files on the left. Red branches reach the Fastly, GitHub, Google and Cloudflare networks on the right, each with an address." width="600">
 </p>
 
 <p align="center"><sub>Venogram over a test window. The glass shows real data about our own test app, Stage, whose files and helpers were made for the picture.</sub></p>
@@ -21,11 +21,11 @@
 > **Venogram is an early version, 0.1.0, tested on one Mac with macOS 27.0.1.**
 > It relies on private parts of macOS, so a system update may break some of it. See [what is untested](#untested).
 
-Hold right Option and the pointer becomes a glass that shows what is alive inside the app under it: its processes, its open files and the servers it is connected to. Let go and the glass is gone.
+Hold right Option and the pointer becomes a glass that shows what is alive inside the app under it: its processes, its open files and the servers it is connected to. The window turns to black film, and a tree grows out of the app's icon: pale branches for what the app is, red ones for its connections. Let go and the glass is gone.
 
-- **Processes.** The app and its helpers, pulsing with CPU use, with total CPU and memory.
-- **Open files.** Each new file flashes white as it appears.
-- **Live connections.** A red vein runs to each server, with pulses for bytes sent and received.
+- **Processes, at the top.** The app's helpers, pulsing with CPU use. Total CPU and memory are below the app's name.
+- **Open files, on the left.** Each new file flashes white as its branch grows in.
+- **Live connections, on the right.** A red branch grows to each server, with pulses for bytes sent and received.
 - **No permissions.** It works without Screen Recording, Accessibility or Input Monitoring.
 - **Local.** There is no account, server or telemetry, and addresses are never looked up online.
 
@@ -56,18 +56,18 @@ On the first launch, the glass opens once by itself for 8 seconds. After that, V
 | Look inside an app | Hold right Option for a moment with the pointer over its window |
 | Close the glass | Let go |
 | Freeze it | Click while holding |
-| Read about a process, file or server | Freeze the glass and rest the pointer on its node |
+| Read about a process, file or server | Freeze the glass and rest the pointer on it |
 | See more files or servers | Freeze the glass and scroll |
-| Close a frozen glass | Press the hold key, click the cross or click outside |
-| Save a clip | Use the arrow button on a frozen glass, or the menu bar to save the last look |
+| Close a frozen glass | Press the hold key, click `Close` or click outside the glass |
+| Save a clip | Click `Save clip` on a frozen glass, or save the last look from the menu bar |
 
 From the menu bar you can also change the hold key to right Command, or to Control and Option, and turn the sound on or off.
 
 <p align="center">
-  <img src="docs/evidence/app-card.png" alt="A frozen glass with a card for one server. The card reads: Cloudflare network, 104.16.124.96, port 443, QUIC, 1 connection from Stage, in 3 KB/s, out 456 B/s. It adds that Venogram cannot see which service it is, and shows where the app connects, not what it sends." width="600">
+  <img src="docs/evidence/app-card.png" alt="A frozen glass with a pale card for one server. The card reads: Google network, 8.8.4.4, port 443, TCP, 1 connection from Stage, in 2 KB/s, out 335 B/s. It adds that Google publishes this address range, that the service cannot be seen, and that Venogram shows where the app connects, not what it sends. The branch to that server is bright red and the rest of the tree is dimmed. Two buttons read Save clip and Close." width="600">
 </p>
 
-<p align="center"><sub>A frozen glass with the card of a server, over the same test app.</sub></p>
+<p align="center"><sub>A frozen glass with the card of a server, over the same test app. The rest of the tree is dimmed.</sub></p>
 
 ## What it can and cannot see
 
@@ -97,16 +97,17 @@ Measured with version 0.1.0 on an Apple M6 with 32 GB, macOS 27.0.1 and one 1920
 | What | Result | Conditions |
 |---|---|---|
 | Display intervals missed while the glass moves | 0 of 550 | 9 seconds, collecting data at the same time |
+| The same with a full tree | 0 of 549 | A real app with 96 processes, 114 files and 49 servers |
 | The same over five real apps | 0 of 908 | The glass visits each app in turn |
 | The same with all CPU cores busy | 0 of 550 | Another program at 1,160 percent CPU |
-| The same while another app goes full screen | 0 of 526 and 1 of 525 | Two runs |
+| The same while another app goes full screen | 2 of 521 | One run |
 | The same with the GPU at 100 percent | 62 of 396 | One run, with another program filling the GPU |
-| Main thread time for a frame | 0.34 ms median, 1.6 ms at the 99th percentile | Same run as the first row. A frame at 60 Hz lasts 16.7 ms |
+| Main thread time for a frame | 0.66 ms median, 1.6 ms at the 99th percentile | Same run as the first row. A frame at 60 Hz lasts 16.7 ms |
 | CPU at rest | 0.01 percent of one core | Over 7 seconds, after start-up |
 | Main thread wakeups at rest | 0 | Over 15 seconds |
 | Desktop after the glass closes | Identical | Every pixel compared before and after |
 
-A gap longer than 1.5 display intervals counts as missed. The count leaves out the first interval after the glass opens, which can take 27 ms.
+A gap longer than 1.5 display intervals counts as missed. The count leaves out the first interval after the glass opens, which can take 27 ms. The runs over five real apps, with all CPU cores busy and with the GPU at 100 percent were made before the glass was redesigned.
 
 Child processes, open files, sockets, memory and CPU time matched `lsof` and `ps` for a test process. A clip is H.264 video at 1080x1080 and 60 frames a second, up to 8 seconds long. The app is about 3 MB.
 
@@ -114,9 +115,9 @@ Child processes, open files, sockets, memory and CPU time matched `lsof` and `ps
 
 1. **The key.** macOS tells the app when a modifier key changes. If another key is pressed as you start to hold, the glass stays shut. The app can tell that a key was pressed, but not which one.
 2. **The window.** macOS reports which window is under the glass and which process owns it.
-3. **The glass.** A private macOS layer bends and tints the live window. macOS draws it, so the app never reads the pixels on your screen.
+3. **The glass.** Private macOS layers blur and darken the live window for the film, and bend it at the rim. macOS draws it, so the app never reads the pixels on your screen.
 4. **The data.** The system library `libproc` gives processes, files and sockets. Apple's `nettop` adds byte counts and the connections that `libproc` cannot see.
-5. **The veins.** Metal draws the processes, files and connections on top of the glass.
+5. **The tree.** Metal draws the processes, files and connections on top of the film.
 
 The main thread draws and handles input, and other threads collect the data. When the glass is shut they all sleep, and `nettop` stops a few seconds after a look. If the glass hangs, a guard ends the app after 3 seconds, which brings back the pointer and the desktop.
 
